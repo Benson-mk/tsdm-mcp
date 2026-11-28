@@ -12,3 +12,12 @@ One continuous sign-in to a forum account. Signing in again as the same member s
 
 **Account pool**:
 A collection of forum accounts supplied for use by agents. The pool names the accounts available; it does not identify which account is acting on a particular purchase or post.
+
+**Spendable balance**:
+The credits a particular forum account can use now, in the credit type the purchase requires. Savings held at a forum bank and credits held by another account are not part of the buyer’s spendable balance.
+
+**Daily check-in**:
+A member’s attendance for a forum day, which can earn credits. Checking in and claiming the daily red packet are separate actions.
+
+**Red packet (红包)**:
+A forum reward from which an eligible member can claim a share, such as the daily homepage packet or a packet offered in a thread.
