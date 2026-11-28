@@ -19,6 +19,9 @@ A collection of forum accounts supplied for use by agents. The pool names the ac
 **Spendable balance**:
 The credits a particular forum account can use now, in the credit type the purchase requires. Savings held at a forum bank and credits held by another account are not part of the buyer’s spendable balance.
 
+**天使币 (tsb)**:
+A TSDM forum credit type. “10 tsb” means 10 天使币, not 10 units of any forum credit.
+
 **Daily check-in**:
 A member’s attendance for a forum day, which can earn credits. Checking in and claiming the daily red packet are separate actions.
 
