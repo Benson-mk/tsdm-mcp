@@ -22,6 +22,9 @@ The credits a particular forum account can use now, in the credit type the purch
 **天使币 (tsb)**:
 A TSDM forum credit type. “10 tsb” means 10 天使币, not 10 units of any forum credit.
 
+**Per-purchase quoted-price cap**:
+The highest fresh quote in tsb accepted for one purchase, using the saved default unless the agent specifies an authorized cap for that purchase alone. It is neither a daily or shared spending allowance nor a guarantee about the amount the forum will debit.
+
 **Daily check-in**:
 A member’s attendance for a forum day, which can earn credits. Checking in and claiming the daily red packet are separate actions.
 
