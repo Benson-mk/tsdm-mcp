@@ -7,6 +7,9 @@ Agents act on the forum as members, using accounts supplied to them.
 **Forum account**:
 A TSDM member identity with the permissions the forum grants it. One agent can act as more than one member without those accounts becoming one identity.
 
+**Acting account**:
+The forum account the agent selects for a particular action, following the user’s instructions. If a reply is requested as account A, A remains the intended author even when only account B can access the thread.
+
 **Forum session**:
 One continuous sign-in to a forum account. Signing in again as the same member starts a new session, not a new account.
 
