@@ -14,7 +14,10 @@ The forum account the agent selects for a particular action, following the userâ
 One continuous sign-in to a forum account. Signing in again as the same member starts a new session, not a new account.
 
 **Account pool**:
-A collection of forum accounts supplied for use by agents. The pool names the accounts available; it does not identify which account is acting on a particular purchase or post.
+A collection of forum accounts supplied for use by agents. Membership in the pool does not by itself make an account available to a particular harness.
+
+**Approved account**:
+A forum account the user has allowed a particular harness to list and use. If two harnesses share a pool, approval for one does not carry over to the other or select the acting account for an action.
 
 **Spendable balance**:
 The credits a particular forum account can use now, in the credit type the purchase requires. Savings held at a forum bank and credits held by another account are not part of the buyerâ€™s spendable balance.
