@@ -10,6 +10,9 @@ A TSDM member identity with the permissions the forum grants it. One agent can a
 **Acting account**:
 The forum account the agent selects for a particular action, following the user’s instructions. If a reply is requested as account A, A remains the intended author even when only account B can access the thread.
 
+**Send receipt**:
+A forum acknowledgement tied to a specific attempt to send an ordinary reply or a one-to-one private message. Finding the same text later is not a receipt for that attempt, and a missing receipt does not mean the message was not sent.
+
 **Forum session**:
 One continuous sign-in to a forum account. Signing in again as the same member starts a new session, not a new account.
 
