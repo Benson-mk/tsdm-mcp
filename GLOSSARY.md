@@ -10,8 +10,11 @@ A TSDM member identity with the permissions the forum grants it. One agent can a
 **Acting account**:
 The forum account the agent selects for a particular action, following the user’s instructions. If a reply is requested as account A, A remains the intended author even when only account B can access the thread.
 
+**Task history**:
+The drafts, progress and results a harness chooses to keep about its forum work, such as the last page it read or a send receipt. This history does not grant account access or replace safeguards that apply when multiple harnesses spend or claim credits as the same account.
+
 **Send receipt**:
-A forum acknowledgement tied to a specific attempt to send an ordinary reply or a one-to-one private message. Finding the same text later is not a receipt for that attempt, and a missing receipt does not mean the message was not sent.
+A forum acknowledgement tied to a specific attempt to start an ordinary thread, post a reply or send a one-to-one private message. Finding the same text later is not a receipt for that attempt, and a missing receipt does not prove the attempt failed.
 
 **Forum session**:
 One continuous sign-in to a forum account. Signing in again as the same member starts a new session, not a new account.
