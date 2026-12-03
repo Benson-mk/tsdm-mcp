@@ -32,7 +32,13 @@ The credits a particular forum account can use now, in the credit type the purch
 A TSDM forum credit type. “10 tsb” means 10 天使币, not 10 units of any forum credit.
 
 **Per-purchase quoted-price cap**:
-The highest fresh quote in tsb accepted for one purchase, using the saved default unless the agent specifies an authorized cap for that purchase alone. It is neither a daily or shared spending allowance nor a guarantee about the amount the forum will debit.
+The highest fresh quote in tsb accepted for one purchase. It is not a daily or shared spending allowance and does not guarantee how much the forum will debit.
+
+**Saved default cap**:
+The per-purchase quoted-price cap that only the user can set, change or clear for a forum account. Every harness approved for that account uses the same default when its purchase request omits a one-time cap.
+
+**One-time cap**:
+The maximum quoted price in tsb the agent passes with a single purchase request for the acting account and exact resource, within the authority the user granted. It takes precedence over the saved default without changing it and can also be used when no default is set.
 
 **Seller-priced attachment**:
 A forum attachment for which the seller sets a price for access. Finding that the acting account already has access does not establish that it paid the seller or received the file.
