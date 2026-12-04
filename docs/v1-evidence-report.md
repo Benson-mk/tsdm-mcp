@@ -1,6 +1,6 @@
 # Reviewing the v1 MCP release evidence
 
-This is a blank worksheet, not a qualification result or a required file format. Use the cases in [Define the repeatable end-to-end evidence required for v1](https://github.com/Benson-mk/tsdm-mcp/issues/15#issuecomment-7400088484) as the checklist. The question for each case is: **what did the fictional forum observe, and what could the requesting harness actually know?**
+Use this worksheet to compare what the fictional forum observed with what the requesting harness received. The [qualification checklist](https://github.com/Benson-mk/tsdm-mcp/issues/15#issuecomment-7400088484) lists the required cases. Apply the [v1 spending policy](https://github.com/Benson-mk/tsdm-mcp/issues/6#issuecomment-7242407384) and the [v1 task history and recovery policy](https://github.com/Benson-mk/tsdm-mcp/issues/14#issuecomment-7344321007) when interpreting the results. The worksheet is blank and the report format is open.
 
 ## Reproduce the run
 
@@ -20,6 +20,8 @@ This is a blank worksheet, not a qualification result or a required file format.
 | Verdict | Pass, fail, or not run, with the observations behind the verdict. A missing observation is not an observed zero. |
 
 For example, the expected trace of an interrupted reply is: **forum accepts one submission → MCP stops before the harness receives the acknowledgement → restart → zero automatic resends**. The harness has no receipt and the outcome of its send is unknown to it. Finding the post later does not recover that receipt. This is an expectation to compare against a future run, not a recorded observation.
+
+For the shortfall case, compare the price, spendable balance and shortfall returned to the harness with the fixture values for the selected buyer. Count payment, withdrawal, transfer and other-buyer requests within that invocation. Each count must be zero. Record the separately authorized purchase as the new buyer under its own request so its forum activity can be attributed correctly.
 
 ## What may leave the fixture
 
