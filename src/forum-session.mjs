@@ -34,6 +34,7 @@ function createSession(origin, memberId) {
       return {
         url: response.url,
         status: response.status,
+        location: response.headers.get('location') ?? undefined,
         contentType: response.headers.get('content-type') ?? '',
         redirect: response.type === 'opaqueredirect' ? 'opaque' : response.redirected ? 'followed' : 'none',
         body: await response.text(),
