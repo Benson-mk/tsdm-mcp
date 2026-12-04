@@ -13,7 +13,7 @@ const account = z.object({
 const approvalsSchema = z.object({ accounts: z.array(alias) });
 const poolSchema = z.object({
   origin: z.url({ protocol: /^https$/ }).refine((origin) => new URL(origin).origin === origin),
-  accounts: z.record(alias, account),
+  accounts: z.record(z.string(), z.unknown()),
 });
 
 async function readPrivateJson(path) {
@@ -38,7 +38,7 @@ export async function loadConfiguration(environment) {
   const pool = poolSchema.parse(await readPrivateJson(environment.TSDM_ACCOUNT_POOL));
   for (const name of approvals.accounts) {
     if (!Object.hasOwn(pool.accounts, name)) throw new Error('Approved account is missing from the account pool.');
-    accounts.set(name, pool.accounts[name]);
+    accounts.set(name, account.parse(pool.accounts[name]));
   }
   return { origin: pool.origin, accounts };
 }

@@ -10,13 +10,14 @@ export async function writePrivateJson(path, data) {
 }
 
 export async function startHarness({ name, pool, approvals, certificate, directory }) {
-  const approvalFile = await writePrivateJson(join(directory, `${name}.json`), { accounts: approvals });
+  const approvalFile = approvals === undefined ? undefined :
+    await writePrivateJson(join(directory, `${name}.json`), { accounts: approvals });
   const transport = new StdioClientTransport({
     command: process.execPath,
     args: ['src/stdio.mjs'],
     env: {
       TSDM_ACCOUNT_POOL: pool,
-      TSDM_HARNESS_APPROVALS: approvalFile,
+      ...(approvalFile && { TSDM_HARNESS_APPROVALS: approvalFile }),
       NODE_EXTRA_CA_CERTS: certificate,
     },
     stderr: 'pipe',
@@ -24,6 +25,8 @@ export async function startHarness({ name, pool, approvals, certificate, directo
   let stderrBytes = 0;
   transport.stderr.on('data', (bytes) => { stderrBytes += bytes.length; });
   const client = new Client({ name: `fictional-${name}`, version: '1.0.0' });
+  const exited = Promise.withResolvers();
+  client.onclose = () => exited.resolve();
   try {
     await client.connect(transport, { timeout: 10_000 });
   } catch (error) {
@@ -31,6 +34,8 @@ export async function startHarness({ name, pool, approvals, certificate, directo
     throw error;
   }
   return {
+    pid: transport.pid,
+    exited: exited.promise,
     listTools: () => client.listTools({}, { timeout: 10_000 }),
     call: (name, args) => client.callTool({ name, arguments: args }, undefined, { timeout: 30_000 }),
     stderrBytes: () => stderrBytes,

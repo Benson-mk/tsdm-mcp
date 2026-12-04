@@ -39,6 +39,8 @@ In the harness’s local MCP configuration, set the command to the absolute path
 
 A launch with no approval file configured, or with an empty `accounts` array, has no approved accounts. Configuration is loaded at startup. Restart the harness’s MCP process after changing it. The files and the harness’s launch settings are controlled by the same local user.
 
+To use the pool from two harnesses, point both at the same account-pool file and give each its own approval file. Each harness starts its own stdio process and keeps separate forum sessions. Either can start first or close while the other is working. See the [shared-pool replay](docs/ticket-18-replay.md).
+
 ## MCP tools
 
 | Tool | Input | Result |

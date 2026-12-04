@@ -12,7 +12,7 @@ export const balances = Object.freeze({
 const ajax = (body) => `<?xml version="1.0"?><root><![CDATA[${body}]]></root>`;
 const token = () => randomBytes(16).toString('hex');
 
-export async function startForum(directory) {
+export async function startForum(directory, { handleRoute, statusFields, traceSessions = false } = {}) {
   const certificate = join(directory, 'fixture.crt');
   const key = join(directory, 'fixture.key');
   const opensslConfig = join(directory, 'fixture-openssl.cnf');
@@ -35,13 +35,17 @@ subjectAltName = IP:127.0.0.1
     alias, { uid, loginField: 'username', identifier: token(), password: token() },
   ]));
   const sessions = new Map();
+  const wallet = new Map(Object.entries(balances).map(([actor, values]) => [actor, values.spendableTsb]));
   const forms = new Map();
   const requests = [];
   let identityFault = null;
+  let issuedSessions = 0;
+  let nextBalance;
 
-  function record(request, operation, actor, facts = {}) {
+  function record(request, operation, actor, facts = {}, session = null) {
     requests.push({ operation, method: request.method === 'GET' ? 'GET' :
-      request.method === 'POST' ? 'POST' : 'other', actor, ...facts });
+      request.method === 'POST' ? 'POST' : 'other', actor, ...facts,
+      ...(traceSessions && { session }) });
   }
 
   function answer(response, body, status = 200) {
@@ -52,29 +56,39 @@ subjectAltName = IP:127.0.0.1
   }
 
   async function handle(request, response) {
-    const url = new URL(request.url, 'https://forum.test');
+    const url = new URL(request.url, origin);
     const query = url.searchParams;
     const cookies = new Map((request.headers.cookie ?? '').split(/;\s*/).map((part) => part.split('=')));
-    const actor = sessions.get(cookies.get('session')) ?? 'guest';
+    const signedIn = sessions.get(cookies.get('session'));
+    const actor = signedIn?.actor ?? 'guest';
+    const session = signedIn?.label ?? null;
+    const log = (operation, facts) => record(request, operation, actor, facts, session);
     if (request.method === 'GET' && url.pathname === '/plugin.php' &&
         query.get('id') === 'tsdmapp:api' && query.get('action') === 'status') {
       const observed = actor === 'A' && identityFault ? identityFault : actor;
-      record(request, 'status', actor, { identity: observed });
+      log('status', { identity: observed });
       if (observed === 'unverified') return answer(response, { ok: 0 }, 503);
       return answer(response, {
-        ok: 1, uid: balances[observed]?.uid ?? '0', version: '4.0.0', api: 4,
-        v4: 1, credit_pages: ['credit_base'],
+        version: '4.0.0', api: 4, v4: 1, credit_pages: ['credit_base'],
+        ...statusFields, ok: 1, uid: balances[observed]?.uid ?? '0',
       });
     }
     if (request.method === 'GET' && url.pathname === '/home.php' && query.get('mod') === 'spacecp') {
       if (query.size === 1) {
-        record(request, 'native-identity', actor, { identity: 'unverified' });
+        log('native-identity', { identity: 'unverified' });
         return answer(response, '<html>Fictional identity unavailable</html>', 503);
       }
       if (query.get('ac') === 'credit' && query.get('op') === 'base') {
-        record(request, 'balance', actor);
-        if (actor === 'guest') return answer(response, { ok: 0 }, 403);
-        const { uid, spendableTsb } = balances[actor];
+        const spendableTsb = wallet.get(actor);
+        log('balance', traceSessions && spendableTsb !== undefined ? { spendableTsb } : undefined);
+        if (!signedIn) return answer(response, { ok: 0 }, 403);
+        const hold = nextBalance;
+        nextBalance = undefined;
+        if (hold) {
+          hold.entered.resolve({ actor, session, spendableTsb });
+          await hold.released.promise;
+        }
+        const { uid } = balances[actor];
         return answer(response, {
           ok: 1, type: 'credit_base', schema: 52, uid, timeoffset: 8, logs: [],
           credits: [{ id: 2, title: '天使币', value: spendableTsb }, { id: 3, title: '威望', value: 17 }],
@@ -84,7 +98,7 @@ subjectAltName = IP:127.0.0.1
     }
     if (url.pathname === '/member.php' && query.get('mod') === 'logging' && query.get('action') === 'login') {
       if (request.method === 'GET') {
-        record(request, 'login-form', actor);
+        log('login-form');
         const formSession = token();
         const hash = token().slice(0, 8);
         forms.set(formSession, hash);
@@ -97,21 +111,34 @@ subjectAltName = IP:127.0.0.1
         const formSession = cookies.get('loginForm');
         const hash = forms.get(formSession);
         forms.delete(formSession);
-        record(request, 'login-submit', alias ?? 'unknown');
         if (!alias || accounts[alias].password !== body.get('password') || !hash || hash !== body.get('formhash')) {
+          record(request, 'login-submit', alias ?? 'unknown');
           return answer(response, ajax("<script>errorhandle_login('Refused');</script>"));
         }
-        const session = token();
-        sessions.set(session, alias);
-        response.setHeader('Set-Cookie', `session=${session}; Path=/; Secure; HttpOnly`);
+        const cookie = token();
+        const label = `session-${++issuedSessions}`;
+        sessions.set(cookie, { actor: alias, label });
+        record(request, 'login-submit', alias, {}, label);
+        response.setHeader('Set-Cookie', `session=${cookie}; Path=/; Secure; HttpOnly`);
         return answer(response, ajax(`<script>succeedhandle_login('/', 'Welcome', {'username':'fixture-member','uid':'${balances[alias].uid}'});</script>`));
       }
     }
+    if (request.method === 'GET' && url.pathname === '/member.php' &&
+        query.get('mod') === 'logging' && query.get('action') === 'logout') {
+      log('logout');
+      sessions.delete(cookies.get('session'));
+      response.setHeader('Set-Cookie', 'session=; Path=/; Secure; HttpOnly; Max-Age=0');
+      return answer(response, '<html>Signed out</html>');
+    }
     if (url.pathname === '/plugin.php' && query.get('id')?.includes('bank')) {
-      record(request, 'bank', actor);
+      log('bank');
       return answer(response, { savings: balances[actor]?.bankTsb ?? 0 });
     }
-    record(request, 'unexpected', actor);
+    if (handleRoute && await handleRoute({
+      request, response, url, actor, session, uid: balances[actor]?.uid ?? '0',
+      record: log, answer: (body, status) => answer(response, body, status),
+    })) return;
+    log('unexpected');
     return answer(response, { ok: 0 }, 404);
   }
 
@@ -126,12 +153,28 @@ subjectAltName = IP:127.0.0.1
     server.listen(0, '127.0.0.1', resolve);
   });
 
+  const origin = `https://127.0.0.1:${server.address().port}`;
   return {
     accounts,
     certificate,
-    origin: `https://127.0.0.1:${server.address().port}`,
+    origin,
     requests,
     setIdentityFault(fault) { identityFault = fault; },
+    setSpendableTsb(actor, amount) { wallet.set(actor, amount); },
+    holdNextBalance() {
+      if (nextBalance) throw new Error('A fixture balance hold is already queued.');
+      const entered = Promise.withResolvers();
+      const released = Promise.withResolvers();
+      const hold = { entered, released };
+      nextBalance = hold;
+      return {
+        entered: entered.promise,
+        release() {
+          if (nextBalance === hold) nextBalance = undefined;
+          released.resolve();
+        },
+      };
+    },
     async close() {
       const closed = new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
       server.closeAllConnections();
