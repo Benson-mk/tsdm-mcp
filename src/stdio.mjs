@@ -1,5 +1,6 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { registerAttachmentDeliveryTools } from './attachment-delivery-tools.mjs';
 import { registerAccountTools } from './account-tools.mjs';
 import { registerAuthoringTools } from './authoring-tools.mjs';
 import { registerCheckInTools } from './check-in-tools.mjs';
@@ -31,6 +32,7 @@ try {
   registerMessageTools(server, accountAccess);
   registerPurchaseTools(server, accountAccess, withCreditEffect);
   registerSellerAttachmentTools(server, accountAccess, withCreditEffect);
+  registerAttachmentDeliveryTools(server, accountAccess, process.env.TSDM_PRIVATE_ATTACHMENT_RESULTS === '1');
   await server.connect(new StdioServerTransport());
 } catch {
   console.error('Could not start TSDM MCP. Check the private account pool and harness approval files.');
