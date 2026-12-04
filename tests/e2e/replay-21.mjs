@@ -144,12 +144,6 @@ try {
     result(bBoardList), tool('list_forum_favorites', bBoardInput, bBoardList));
 
   const lostSave = { account: 'A', kind: 'thread', targetId: '43' };
-  fixture.limitNextThreadContinuation();
-  const limited = saveResult('A', 'thread', '43', 'limited');
-  await runCase('partial-list-does-not-establish-absence', lostSave, [
-    status('A'), page('A', 'thread', 1, '40'), request('favorites-limited', 'A', { kind: 'thread', page: 2 }),
-  ], result(limited, true), tool('inspect_forum_favorite', lostSave, limited, true), 'page two returns HTTP 429');
-
   fixture.dropNextSaveResponse();
   const uncertain = saveResult('A', 'thread', '43', 'uncertain');
   await runCase('lost-save-response-leaves-initiating-attempt-uncertain', lostSave, [
@@ -175,6 +169,12 @@ try {
   await runCase('reported-absence-requires-a-complete-list', missingInput, [
     status('A'), page('A', 'thread', 1, '40'), page('A', 'thread', 2, '42'), page('A', 'thread', 3, '43'),
   ], result(missing), tool('inspect_forum_favorite', missingInput, missing));
+
+  fixture.limitNextThreadContinuation();
+  const limited = saveResult('A', 'thread', '99', 'limited');
+  await runCase('partial-list-does-not-establish-absence', missingInput, [
+    status('A'), page('A', 'thread', 1, '40'), request('favorites-limited', 'A', { kind: 'thread', page: 2 }),
+  ], result(limited, true), tool('inspect_forum_favorite', missingInput, limited, true), 'page two returns HTTP 429');
 } catch {
   report.setupFailure = 'fictional replay failed outside a tool call';
 } finally {

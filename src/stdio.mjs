@@ -5,6 +5,7 @@ import { loadConfiguration } from './config.mjs';
 import { registerDiscoveryTools } from './discovery-tools.mjs';
 import { registerFavoriteTools } from './favorites-tools.mjs';
 import { createAccountAccess } from './forum-session.mjs';
+import { registerNoticeTools } from './notice-tools.mjs';
 
 try {
   const config = await loadConfiguration(process.env);
@@ -13,6 +14,7 @@ try {
   registerAccountTools(server, accountAccess);
   registerDiscoveryTools(server, accountAccess);
   registerFavoriteTools(server, accountAccess);
+  registerNoticeTools(server, accountAccess);
   await server.connect(new StdioServerTransport());
 } catch {
   console.error('Could not start TSDM MCP. Check the private account pool and harness approval files.');
