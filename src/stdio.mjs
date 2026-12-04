@@ -29,7 +29,7 @@ try {
   registerCheckInTools(server, accountAccess, withCreditEffect);
   registerPacketTools(server, accountAccess, withCreditEffect);
   registerMessageTools(server, accountAccess);
-  registerPurchaseTools(server, accountAccess);
+  registerPurchaseTools(server, accountAccess, withCreditEffect);
   registerSellerAttachmentTools(server, accountAccess, withCreditEffect);
   await server.connect(new StdioServerTransport());
 } catch {

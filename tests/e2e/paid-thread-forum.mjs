@@ -19,11 +19,16 @@ const bankSavings = { A: 700, B: 800 };
 export function createPaidThreadFixture() {
   const wallets = { ...initialWallets };
   const privateValues = [];
+  const payments = [];
+  const forms = new Map();
+  const plans = new Map();
+  const offers = new Map();
+  let secondOfferPrice;
   let changedPrice;
   let threadReadsUntilChange;
   let structuredHistory = false;
 
-  async function handleRoute({ request, url, actor, uid, record, answer }) {
+  async function handleRoute({ request, response, url, actor, session, uid, record, answer }) {
     const query = url.searchParams;
     if (!Object.hasOwn(wallets, actor)) return false;
     if (url.pathname === '/plugin.php' && query.get('action') === 'status' && structuredHistory) {
@@ -44,18 +49,21 @@ export function createPaidThreadFixture() {
       return true;
     }
     if (url.pathname !== '/forum.php') return false;
-    const threadId = query.get('tid');
+    const fields = action === 'pay' && request.method === 'POST'
+      ? new URLSearchParams((await Array.fromAsync(request)).join('')) : null;
+    const threadId = fields?.get('tid') ?? query.get('tid');
     const item = targets[threadId];
     if (!item) return false;
     const { postId, credit } = item;
-    let price = item.price;
+    const offerKey = `${session}:${threadId}`;
+    let price = secondOfferPrice !== undefined && offers.get(offerKey) === 1 ? secondOfferPrice : item.price;
     if (threadReadsUntilChange === 0) price = changedPrice;
-    const access = item.accessible?.includes(actor) ?? false;
+    const access = Boolean(item.accessible?.includes(actor) || payments.some((entry) => entry.threadId === threadId && entry.actor === actor));
     if (query.get('mod') === 'viewthread') {
       if (threadReadsUntilChange > 0) threadReadsUntilChange--;
       record('paid-thread', { threadId, postId, price, access });
       answer({ ok: 1, uid, type: 'thread', schema: 15, thread: { tid: threadId, fid: 7, subject: `Fixture ${threadId}`,
-        price, pay: { price, need_pay: Number(!access), payers: item.prior ? 1 : 0 } },
+        price, pay: { price, need_pay: Number(!access), payers: Number(Boolean(item.prior)) + payments.filter((entry) => entry.threadId === threadId).length } },
       posts: [{ pid: postId, first: 1, position: 1, ...(access ? { message: 'Accessible opening post' } : { message_reason: 'pay' }) }] });
       return true;
     }
@@ -66,19 +74,45 @@ export function createPaidThreadFixture() {
         answer({ ok: 1, uid, type: 'payments', schema: 51, tid: threadId, count: 1, logs: [{ uid: prior.uid, username: 'Fictional buyer C', dateline: 1796083200, amount: prior.price }], credit });
         return true;
       }
-      const historyRow = item.prior
-        ? `<tr><td><a href="home.php?mod=space&amp;uid=${item.prior.uid}">Fictional buyer C</a></td><td>2026-12-01</td><td>${item.prior.price}</td></tr>`
-        : '<tr><td colspan="3">No buyers</td></tr>';
+      const history = [
+        ...(item.prior ? [{ ...item.prior, actor: 'C' }] : []),
+        ...payments.filter((entry) => entry.threadId === threadId).map((entry) => ({
+          uid: entry.actor === 'A' ? '101' : '202', actor: entry.actor, price: entry.debitTsb,
+        })),
+      ];
+      const historyRow = history.map(({ uid, actor, price }) =>
+        `<tr><td><a href="home.php?mod=space&amp;uid=${uid}">Fictional buyer ${actor}</a></td><td>2026-12-01</td><td>${price}</td></tr>`,
+      ).join('') || '<tr><td colspan="3">No buyers</td></tr>';
       answer(`<div id="return_pay"><table class="list"><thead><tr><td>用户名</td><td>时间</td><td>${credit.title}</td></tr></thead>${historyRow}</table></div>`);
       return true;
     }
     if (action !== 'pay') return false;
-    if (request.method === 'POST') {
-      record('payment', { threadId });
-      answer({ ok: 0 }, 403);
+    if (fields) {
+      const form = forms.get(session);
+      forms.delete(session);
+      const valid = form?.threadId === threadId && form?.formhash === fields.get('formhash') &&
+        fields.get('paysubmit') === 'true' && fields.get('handlekey') === 'pay' && query.get('paysubmit') === 'yes';
+      const planned = plans.get(actor);
+      plans.delete(actor);
+      const outcome = valid ? planned?.outcome ?? 'acknowledged' : 'invalid-form';
+      record('payment', { threadId, postId, outcome, offerNumber: form?.number ?? null, formSessionMatched: Boolean(valid) });
+      planned?.arrived.resolve();
+      if (planned?.held) await planned.release.promise;
+      if (!valid || form.price !== price || wallets[actor] < price || access || planned?.outcome === 'dropped-without-access') {
+        if (planned?.outcome === 'dropped-without-access') response.destroy();
+        else answer({ ok: 0, uid, type: 'result', schema: 13, kind: 'message', message_key: 'purchase_refused' }, 403);
+        return true;
+      }
+      wallets[actor] -= price;
+      payments.push({ actor, threadId, postId, debitTsb: price });
+      if (outcome === 'dropped') response.destroy();
+      else answer({ ok: 1, uid, type: 'result', schema: 13, kind: 'handle', login: 0, handlekey: 'pay',
+        message_key: 'thread_pay_succeed', url: `${url.origin}/forum.php?mod=viewthread&tid=${threadId}` });
       return true;
     }
     const spendable = credit.title === tsb.title ? wallets[actor] : 100;
+    const number = (offers.get(offerKey) ?? 0) + 1;
+    offers.set(offerKey, number);
     const quote = price;
     changedPrice = undefined;
     threadReadsUntilChange = undefined;
@@ -90,6 +124,7 @@ export function createPaidThreadFixture() {
     }
     const formhash = randomBytes(12).toString('hex');
     privateValues.push(formhash);
+    forms.set(session, { threadId, formhash, price: quote, number });
     answer({ ok: 1, uid, type: 'form', schema: 17, form: 'buy', tid: threadId, pid: postId, formhash,
       author: { uid: 33, name: 'Fictional author' }, price: quote, net: quote - 1, balance: spendable - quote, credit,
       submit: { method: 'POST', enctype: 'application/x-www-form-urlencoded',
@@ -101,6 +136,13 @@ export function createPaidThreadFixture() {
   return { handleRoute, privateValues,
     setWallet(actor, balance) { wallets[actor] = balance; },
     changeNextQuote(price) { changedPrice = price; threadReadsUntilChange = 1; },
+    changePreflightPrice(value) { secondOfferPrice = value; },
+    plan(actor, outcome, held = false) {
+      const arrived = Promise.withResolvers();
+      const release = Promise.withResolvers();
+      plans.set(actor, { outcome, held, arrived, release });
+      return { arrived: arrived.promise, release: release.resolve };
+    },
     useStructuredHistory() { structuredHistory = true; },
-    snapshot() { return { walletTsb: { ...wallets }, bankSavings, payments: [], priorBuyer: { threadId: '42', postId: '401', ...prior } }; } };
+    snapshot() { return { walletTsb: { ...wallets }, bankSavings, payments: structuredClone(payments), priorBuyer: { threadId: '42', postId: '401', ...prior } }; } };
 }

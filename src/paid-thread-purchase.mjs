@@ -23,8 +23,7 @@ async function nativePurchaseCredit(options, uid, threadId) {
     nativeResponses.has(result.sourceURL) ? result.credit?.title?.trim() || null : null;
 }
 
-// Assessment does not dispatch. The purchase caller can use the returned SDK client and form
-// as evidence for comparison with its own fresh preflight on the same verified session.
+// The assessment form is evidence for comparison with fresh preflight on the same verified session.
 export async function assessPaidThread(options, uid, threadId, getCap) {
   const client = createTradeClient(options);
   const opened = await client.readPaidThread(threadId);
@@ -67,5 +66,64 @@ export async function assessPaidThread(options, uid, threadId, getCap) {
     if (!Number.isSafeInteger(shortfallTsb)) return { result: outcome('balance_unavailable', quote) };
     return { result: outcome('insufficient_funds', quote, { spendableTsb, shortfallTsb }) };
   }
-  return { result: outcome('eligible', quote, { spendableTsb }), client, form };
+  return { result: outcome('eligible', quote, { spendableTsb }), form };
+}
+
+const markerKind = 'paid-thread-purchase';
+const purchaseEvidence = (paymentAcknowledgement = 'unknown', verifiedAccess = null) => ({
+  paymentAcknowledgement, verifiedAccess, actualDebitTsb: null,
+});
+
+function matchesOffer(original, fresh) {
+  return sameOpening(original, fresh) && original.terms.price === fresh.terms.price &&
+    original.terms.credit.id === fresh.terms.credit.id && original.terms.credit.name === fresh.terms.credit.name &&
+    original.terms.credit.unit === fresh.terms.credit.unit && original.terms.author.id === fresh.terms.author.id &&
+    original.terms.authorReceives === fresh.terms.authorReceives;
+}
+
+async function observePurchasedOpening(client, target) {
+  const outcome = await client.readPaidThread(target.threadId);
+  if (outcome.kind === 'paid-thread' && sameOpening(outcome.thread, target)) {
+    return outcome.thread.access === 'accessible';
+  }
+  return null;
+}
+
+export async function reconcilePaidThreadPurchase(options, uid, account, threadId, marker) {
+  if (marker.kind !== markerKind || marker.threadId !== threadId || !marker.postId) return;
+  const verifiedAccess = await observePurchasedOpening(createTradeClient(options), marker);
+  return { status: verifiedAccess === true ? 'access_observed' : 'unknown', account, uid, threadId, postId: marker.postId,
+    ...purchaseEvidence('unknown', verifiedAccess) };
+}
+
+export async function buyPaidThread(options, uid, account, threadId, getCap, guard) {
+  const assessment = await assessPaidThread(options, uid, threadId, getCap);
+  const { status, ...details } = assessment.result;
+  const outcome = (status, evidence, extra) => ({ status, account, uid, threadId, ...details, ...evidence, ...extra });
+  const stopped = (status, access = null, extra) => outcome(status, purchaseEvidence('not_submitted', access), extra);
+  if (status !== 'eligible') return stopped(status, status === 'already_accessible' ? true : null);
+
+  const marker = { kind: markerKind, threadId, postId: details.postId };
+  const client = createTradeClient({ ...options, transport: guard.transport(marker) });
+  const fresh = await client.preparePaidThread(threadId);
+  if (fresh.kind === 'already-accessible') return sameOpening(marker, fresh.thread)
+    ? stopped('already_accessible', true) : stopped('changed_offer');
+  if (fresh.kind !== 'purchase-form') return stopped('preflight_unavailable');
+  if (!matchesOffer(assessment.form, fresh.form)) {
+    return stopped('changed_offer', null, { preflightQuote: purchaseQuote(fresh.form.terms.price, fresh.form.terms.credit.name) });
+  }
+  const submitted = await client.confirmPaidThread(fresh.form, true);
+  if (!guard.dispatched) return stopped('not_dispatched');
+  if (submitted.kind === 'purchased' || submitted.kind === 'already-accessible') {
+    guard.settle();
+    const acknowledgement = submitted.kind === 'purchased' ? 'confirmed' : 'already_accessible';
+    return outcome(submitted.kind === 'purchased' ? 'purchased' : 'already_accessible', purchaseEvidence(acknowledgement, true));
+  }
+  if (submitted.kind === 'refused') {
+    guard.settle();
+    return outcome('refused', purchaseEvidence('refused'));
+  }
+  const verifiedAccess = await observePurchasedOpening(client, marker);
+  if (verifiedAccess === true) guard.settle();
+  return outcome(verifiedAccess === true ? 'access_observed' : 'unknown', purchaseEvidence('unknown', verifiedAccess));
 }

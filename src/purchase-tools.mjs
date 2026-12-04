@@ -1,16 +1,23 @@
 import { z } from 'zod';
-import { assessPaidThread } from './paid-thread-purchase.mjs';
+import { assessPaidThread, buyPaidThread, reconcilePaidThreadPurchase } from './paid-thread-purchase.mjs';
 import { oneTimeCapInput, resolvePurchaseCap } from './purchase-policy.mjs';
 
-export function registerPurchaseTools(server, accountAccess) {
+const paidThreadInput = {
+  account: z.string().optional().describe('Select an approved acting account explicitly.'),
+  threadId: z.string().regex(/^[1-9]\d*$/),
+  oneTimeCap: oneTimeCapInput,
+};
+
+function toolResult(result, successful) {
+  return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result,
+    ...(!successful.includes(result.status) && { isError: true }) };
+}
+
+export function registerPurchaseTools(server, accountAccess, withCreditEffect) {
   server.registerTool('assess_paid_thread_purchase', {
     description: 'Check access and fresh purchase terms for the exact paid thread and selected account without paying.',
     annotations: { readOnlyHint: true, openWorldHint: true },
-    inputSchema: {
-      account: z.string().optional().describe('Select an approved acting account explicitly.'),
-      threadId: z.string().regex(/^[1-9]\d*$/),
-      oneTimeCap: oneTimeCapInput,
-    },
+    inputSchema: paidThreadInput,
   }, async ({ account, threadId, oneTimeCap }) => {
     const result = await accountAccess.withVerifiedAccount(account, async (options, uid) => {
       const assessment = await assessPaidThread(options, uid, threadId,
@@ -18,7 +25,23 @@ export function registerPurchaseTools(server, accountAccess) {
       const { status, ...details } = assessment.result;
       return { status, account, uid, threadId, ...details };
     });
-    return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result,
-      ...(!['eligible', 'already_accessible'].includes(result.status) && { isError: true }) };
+    return toolResult(result, ['eligible', 'already_accessible']);
+  });
+
+  server.registerTool('buy_paid_thread', {
+    description: 'Buy the exact paid thread for the selected account within its authorized cap, then verify the opening post.',
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
+    inputSchema: paidThreadInput,
+  }, async ({ account, threadId, oneTimeCap }, { signal }) => {
+    let unresolved;
+    const result = await withCreditEffect(accountAccess, { account, signal,
+      async reconcile(options, uid, marker) {
+        const observed = await reconcilePaidThreadPurchase(options, uid, account, threadId, marker);
+        if (observed?.verifiedAccess === true) return observed;
+        unresolved = observed;
+      },
+    }, (options, uid, guard) => buyPaidThread(options, uid, account, threadId,
+      () => resolvePurchaseCap(accountAccess, account, uid, oneTimeCap), guard));
+    return toolResult(unresolved ?? result, ['purchased', 'already_accessible', 'access_observed']);
   });
 }
