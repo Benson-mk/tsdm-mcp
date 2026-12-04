@@ -44,7 +44,7 @@ function followReadRedirect(source, location) {
     ? next : null;
 }
 
-function forumClient({ origin, session, transport }) {
+export function forumClient({ origin, session, transport }) {
   const verifiedSession = session();
   return createForumClient({ origin, transport: {
     async request(url, { fresh }) {

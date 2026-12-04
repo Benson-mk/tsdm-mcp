@@ -1,6 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { registerAccountTools } from './account-tools.mjs';
+import { registerAuthoringTools } from './authoring-tools.mjs';
 import { loadConfiguration } from './config.mjs';
 import { registerDiscoveryTools } from './discovery-tools.mjs';
 import { registerFavoriteTools } from './favorites-tools.mjs';
@@ -17,6 +18,7 @@ try {
   registerFavoriteTools(server, accountAccess);
   registerReplyTools(server, accountAccess);
   registerNoticeTools(server, accountAccess);
+  registerAuthoringTools(server, accountAccess);
   await server.connect(new StdioServerTransport());
 } catch {
   console.error('Could not start TSDM MCP. Check the private account pool and harness approval files.');
