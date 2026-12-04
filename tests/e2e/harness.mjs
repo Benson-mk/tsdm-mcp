@@ -1,0 +1,50 @@
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+
+export async function writePrivateJson(path, data) {
+  await writeFile(path, JSON.stringify(data), { mode: 0o600, flag: 'wx' });
+  return path;
+}
+
+export async function startHarness({ name, pool, approvals, certificate, directory }) {
+  const approvalFile = await writePrivateJson(join(directory, `${name}.json`), { accounts: approvals });
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: ['src/stdio.mjs'],
+    env: {
+      TSDM_ACCOUNT_POOL: pool,
+      TSDM_HARNESS_APPROVALS: approvalFile,
+      NODE_EXTRA_CA_CERTS: certificate,
+    },
+    stderr: 'pipe',
+  });
+  let stderrBytes = 0;
+  transport.stderr.on('data', (bytes) => { stderrBytes += bytes.length; });
+  const client = new Client({ name: `fictional-${name}`, version: '1.0.0' });
+  try {
+    await client.connect(transport, { timeout: 10_000 });
+  } catch (error) {
+    await transport.close();
+    throw error;
+  }
+  return {
+    listTools: () => client.listTools({}, { timeout: 10_000 }),
+    call: (name, args) => client.callTool({ name, arguments: args }, undefined, { timeout: 30_000 }),
+    stderrBytes: () => stderrBytes,
+    close: () => transport.close(),
+  };
+}
+
+export function observeToolResult(result, expected, isError = false) {
+  // Record the known safe payload only after comparing it with the caller's complete reply.
+  const expectedContent = [{ type: 'text', text: JSON.stringify(expected) }];
+  if ((result.isError ?? false) !== isError ||
+      !isDeepStrictEqual(result.structuredContent, expected) ||
+      !isDeepStrictEqual(result.content, expectedContent)) {
+    return { outcome: 'unexpected-tool-result' };
+  }
+  return { outcome: 'tool-result', isError, data: result.structuredContent };
+}

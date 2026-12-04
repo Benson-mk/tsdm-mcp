@@ -1,0 +1,15 @@
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { registerAccountTools } from './account-tools.mjs';
+import { loadConfiguration } from './config.mjs';
+import { createAccountAccess } from './forum-session.mjs';
+
+try {
+  const config = await loadConfiguration(process.env);
+  const server = new McpServer({ name: 'tsdm-mcp', version: '0.1.0' });
+  registerAccountTools(server, createAccountAccess(config));
+  await server.connect(new StdioServerTransport());
+} catch {
+  console.error('Could not start TSDM MCP. Check the private account pool and harness approval files.');
+  process.exitCode = 1;
+}

@@ -1,0 +1,44 @@
+import { constants } from 'node:fs';
+import { open } from 'node:fs/promises';
+import { z } from 'zod';
+
+const alias = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/);
+const account = z.object({
+  uid: z.string().regex(/^[1-9]\d*$/),
+  loginField: z.enum(['username', 'email', 'uid']),
+  identifier: z.string().min(1),
+  password: z.string().min(1),
+  question: z.object({ id: z.string().regex(/^[1-7]$/), answer: z.string().min(1) }).optional(),
+});
+const approvalsSchema = z.object({ accounts: z.array(alias) });
+const poolSchema = z.object({
+  origin: z.url({ protocol: /^https$/ }).refine((origin) => new URL(origin).origin === origin),
+  accounts: z.record(alias, account),
+});
+
+async function readPrivateJson(path) {
+  const file = await open(path, constants.O_RDONLY | constants.O_NONBLOCK);
+  try {
+    const info = await file.stat();
+    if (!info.isFile() || info.uid !== process.getuid() || (info.mode & 0o077) !== 0) {
+      throw new Error('Configuration files must be private files owned by the launching user.');
+    }
+    return JSON.parse(await file.readFile('utf8'));
+  } finally {
+    await file.close();
+  }
+}
+
+export async function loadConfiguration(environment) {
+  const approvalsPath = environment.TSDM_HARNESS_APPROVALS;
+  const approvals = approvalsPath ? approvalsSchema.parse(await readPrivateJson(approvalsPath)) : { accounts: [] };
+  const accounts = new Map();
+  if (approvals.accounts.length === 0) return { accounts };
+
+  const pool = poolSchema.parse(await readPrivateJson(environment.TSDM_ACCOUNT_POOL));
+  for (const name of approvals.accounts) {
+    if (!Object.hasOwn(pool.accounts, name)) throw new Error('Approved account is missing from the account pool.');
+    accounts.set(name, pool.accounts[name]);
+  }
+  return { origin: pool.origin, accounts };
+}

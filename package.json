@@ -1,0 +1,19 @@
+{
+  "name": "tsdm-mcp",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "26.x"
+  },
+  "scripts": {
+    "start": "node src/stdio.mjs",
+    "test:e2e": "node tests/e2e/replay.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "tough-cookie": "6.1.0",
+    "tsdm-sdk": "https://github.com/Benson-mk/tsdm-sdk/releases/download/v0.1.2/tsdm-sdk-0.1.2.tgz",
+    "zod": "4.6.7"
+  }
+}
