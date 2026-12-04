@@ -19,6 +19,9 @@ A forum acknowledgement tied to a specific attempt to start an ordinary thread, 
 **Forum session**:
 One continuous sign-in to a forum account. Signing in again as the same member starts a new session, not a new account.
 
+**Verified sign-in**:
+A sign-in for which a fresh forum identity check returns the acting account’s expected numeric member ID (UID) in the session being used. It establishes who is signed in, not which harnesses may use the account or whether an earlier action succeeded.
+
 **Account pool**:
 A collection of forum accounts supplied for use by agents. Membership in the pool does not by itself make an account available to a particular harness.
 
