@@ -2,7 +2,9 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { registerAccountTools } from './account-tools.mjs';
 import { registerAuthoringTools } from './authoring-tools.mjs';
+import { registerCheckInTools } from './check-in-tools.mjs';
 import { loadConfiguration } from './config.mjs';
+import { createCreditEffectCoordinator } from './credit-effects.mjs';
 import { registerDiscoveryTools } from './discovery-tools.mjs';
 import { registerFavoriteTools } from './favorites-tools.mjs';
 import { createAccountAccess } from './forum-session.mjs';
@@ -20,6 +22,8 @@ try {
   registerReplyTools(server, accountAccess);
   registerNoticeTools(server, accountAccess);
   registerAuthoringTools(server, accountAccess);
+  const withCreditEffect = createCreditEffectCoordinator({ origin: config.origin, effectDir: process.env.TSDM_EFFECT_DIR });
+  registerCheckInTools(server, accountAccess, withCreditEffect);
   registerMessageTools(server, accountAccess);
   await server.connect(new StdioServerTransport());
 } catch {

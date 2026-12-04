@@ -9,7 +9,7 @@ export async function writePrivateJson(path, data) {
   return path;
 }
 
-export async function startHarness({ name, pool, approvals, certificate, directory, signInDir }) {
+export async function startHarness({ name, pool, approvals, certificate, directory, signInDir, effectDir }) {
   const approvalFile = approvals === undefined ? undefined :
     await writePrivateJson(join(directory, `${name}.json`), { accounts: approvals });
   const transport = new StdioClientTransport({
@@ -20,6 +20,7 @@ export async function startHarness({ name, pool, approvals, certificate, directo
       ...(approvalFile && { TSDM_HARNESS_APPROVALS: approvalFile }),
       NODE_EXTRA_CA_CERTS: certificate,
       ...(signInDir && { TSDM_SIGN_IN_DIR: signInDir }),
+      ...(effectDir && { TSDM_EFFECT_DIR: effectDir }),
     },
     stderr: 'pipe',
   });
