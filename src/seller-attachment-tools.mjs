@@ -1,0 +1,89 @@
+import { createMediaClient } from 'tsdm-sdk';
+import { z } from 'zod';
+import { createForumMediaOptions } from './media-transport.mjs';
+import { oneTimeCapInput, purchaseQuote, readSpendableTsb, resolvePurchaseCap, stopForQuote } from './purchase-policy.mjs';
+import { sendAnnotations } from './send-evidence.mjs';
+
+const id = z.string().regex(/^[1-9]\d*$/);
+const selection = { account: z.string().optional().describe('Select an approved buyer explicitly.'), threadId: id, attachmentId: id };
+const successes = new Set(['purchased', 'already_accessible', 'access_verified', 'locked']);
+const kind = 'seller-attachment';
+
+function reply(data) {
+  return { content: [{ type: 'text', text: JSON.stringify(data) }], structuredContent: data,
+    ...(!successes.has(data.status) && { isError: true }) };
+}
+
+async function inspect(options, target) {
+  return createMediaClient(createForumMediaOptions(options)).preparePaidAttachmentPurchase(target);
+}
+
+export function registerSellerAttachmentTools(server, accountAccess, withCreditEffect) {
+  server.registerTool('inspect_seller_attachment_access', {
+    description: 'Inspect the exact attachment as the selected account without paying or downloading.',
+    annotations: { readOnlyHint: true, openWorldHint: true },
+    inputSchema: selection,
+  }, async ({ account, ...target }) => reply(await accountAccess.withVerifiedAccount(account, async (options, uid) => {
+    const current = await inspect(options, target);
+    const status = current.kind === 'already-accessible' ? 'access_verified' : current.kind === 'purchase-ready' ? 'locked' : 'access_unverified';
+    return { status, account, uid, ...target, access: status === 'access_verified' ? 'verified' : 'not-verified' };
+  })));
+
+  server.registerTool('buy_seller_attachment', {
+    description: 'After the member authorizes one seller purchase for this exact attachment and account, pay only if the fresh terms pass the cap and spendable-balance checks.',
+    annotations: sendAnnotations,
+    inputSchema: {
+      ...selection, oneTimeCap: oneTimeCapInput,
+      confirm: z.boolean().optional().describe('Set true only after the member authorizes this exact seller purchase.'),
+    },
+  }, async ({ account, threadId, attachmentId, oneTimeCap, confirm }, { signal }) => {
+    const target = { threadId, attachmentId };
+    if (!confirm) return reply({ status: 'confirmation_required', account, ...target });
+    const result = await withCreditEffect(accountAccess, {
+      account, signal,
+      async reconcile(options, uid, marker) {
+        if (marker.kind !== kind) return;
+        const current = await inspect(options, { threadId: marker.threadId, attachmentId: marker.attachmentId });
+        if (current.kind !== 'already-accessible') return;
+        return { status: 'access_verified', account, uid, threadId: marker.threadId, attachmentId: marker.attachmentId,
+          access: 'verified', acknowledgement: 'unknown', debit: 'unverified' };
+      },
+    }, async (options, uid, guard) => {
+      const outcome = (status, details) => ({ status, account, uid, ...target, ...details });
+      const accessible = () => outcome('already_accessible', { access: 'verified' });
+      const client = createMediaClient(createForumMediaOptions(options, guard.transport({ kind, ...target })));
+      const prepared = await client.preparePaidAttachmentPurchase(target);
+      if (prepared.kind === 'already-accessible') return accessible();
+      let effectiveCap;
+      try { effectiveCap = await resolvePurchaseCap(accountAccess, account, uid, oneTimeCap); } catch {
+        return outcome('cap_configuration_unavailable');
+      }
+      if (prepared.kind !== 'purchase-ready') return outcome('terms_unavailable', { quote: null, effectiveCap });
+      const { review } = prepared;
+      const quote = purchaseQuote(review.amount, review.creditType);
+      const stop = stopForQuote(quote, effectiveCap);
+      if (stop) return outcome(stop, { quote, effectiveCap });
+      const spendableTsb = await readSpendableTsb(options, uid);
+      if (spendableTsb === null) return outcome('balance_unavailable', { quote, effectiveCap });
+      if (spendableTsb < quote.price) {
+        const shortfallTsb = quote.price - spendableTsb;
+        if (!Number.isSafeInteger(shortfallTsb)) return outcome('balance_unavailable', { quote, effectiveCap });
+        return outcome('insufficient_funds', { quote, effectiveCap, spendableTsb, shortfallTsb });
+      }
+      const purchased = await client.purchasePaidAttachment(review, {
+        approved: true, review, attachment: review.attachment, amount: review.amount, creditType: review.creditType,
+      });
+      if (purchased.kind === 'already-accessible') return accessible();
+      if (purchased.kind === 'terms-changed') return outcome('changed_offer', {
+        quote: purchaseQuote(purchased.terms.amount, purchased.terms.creditType), effectiveCap, previousQuote: quote,
+      });
+      if (purchased.kind !== 'purchase-attempted') return outcome(guard.dispatched ? 'purchase_unknown' : 'preflight_unavailable', { quote, effectiveCap });
+      const { acknowledgement, access, debit } = purchased;
+      if (access === 'verified' || acknowledgement === 'refused') guard.settle();
+      const status = acknowledgement === 'acknowledged' && access === 'verified' ? 'purchased'
+        : acknowledgement === 'refused' ? 'refused' : 'purchase_unknown';
+      return outcome(status, { quote, effectiveCap, spendableTsb, acknowledgement, access, debit });
+    });
+    return reply(result);
+  });
+}

@@ -31,14 +31,14 @@ function createSession(origin, memberId, rateLimit, cookies = new CookieJar()) {
         redirect: 'manual',
         signal: AbortSignal.timeout(10_000),
       });
-      let body;
+      let bytes;
       try {
         for (const value of response.headers.getSetCookie()) {
           await cookies.setCookie(value, url, { ignoreError: true });
         }
-        body = await response.text();
+        bytes = new Uint8Array(await response.arrayBuffer());
       } finally {
-        rateLimit.observe(response, body);
+        rateLimit.observe(response, bytes && bytes.length <= 65_536 ? new TextDecoder().decode(bytes) : undefined);
       }
       return {
         url: response.url,
@@ -46,7 +46,9 @@ function createSession(origin, memberId, rateLimit, cookies = new CookieJar()) {
         location: response.headers.get('location') ?? undefined,
         contentType: response.headers.get('content-type') ?? '',
         redirect: response.type === 'opaqueredirect' ? 'opaque' : response.redirected ? 'followed' : 'none',
-        body,
+        headers: Object.fromEntries(response.headers),
+        bytes,
+        body: new TextDecoder('utf-8', { ignoreBOM: false }).decode(bytes),
       };
     },
   };

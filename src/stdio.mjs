@@ -8,6 +8,7 @@ import { createCreditEffectCoordinator } from './credit-effects.mjs';
 import { registerDiscoveryTools } from './discovery-tools.mjs';
 import { registerFavoriteTools } from './favorites-tools.mjs';
 import { createAccountAccess } from './forum-session.mjs';
+import { registerSellerAttachmentTools } from './seller-attachment-tools.mjs';
 import { registerReplyTools } from './reply-tools.mjs';
 import { registerNoticeTools } from './notice-tools.mjs';
 import { registerPacketTools } from './packet-tools.mjs';
@@ -29,6 +30,7 @@ try {
   registerPacketTools(server, accountAccess, withCreditEffect);
   registerMessageTools(server, accountAccess);
   registerPurchaseTools(server, accountAccess);
+  registerSellerAttachmentTools(server, accountAccess, withCreditEffect);
   await server.connect(new StdioServerTransport());
 } catch {
   console.error('Could not start TSDM MCP. Check the private account pool and harness approval files.');
