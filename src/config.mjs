@@ -11,6 +11,7 @@ const account = z.object({
   password: z.string().min(1),
   question: z.object({ id: z.string().regex(/^[1-7]$/), answer: z.string().min(1) }).optional(),
 });
+const defaultPurchaseCap = z.int().nonnegative().optional();
 const approvalsSchema = z.object({ accounts: z.array(alias) });
 const poolSchema = z.object({
   origin: z.url({ protocol: /^https$/ }).refine((origin) => new URL(origin).origin === origin),
@@ -49,5 +50,13 @@ export async function loadConfiguration(environment) {
       throw new Error('Sign-in directory must be private and owned by the launching user.');
     }
   }
-  return { origin: pool.origin, accounts, signInDir };
+  // Re-read purchase authority when the selected account may proceed, independent of login state.
+  async function readDefaultPurchaseCap(name, uid) {
+    const latest = poolSchema.parse(await readPrivateJson(environment.TSDM_ACCOUNT_POOL));
+    if (latest.origin !== pool.origin || !Object.hasOwn(latest.accounts, name) || account.parse(latest.accounts[name]).uid !== uid) {
+      throw new Error('The configured acting account changed.');
+    }
+    return defaultPurchaseCap.parse(latest.accounts[name].defaultPurchaseCap);
+  }
+  return { origin: pool.origin, accounts, signInDir, readDefaultPurchaseCap };
 }

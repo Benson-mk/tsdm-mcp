@@ -56,7 +56,7 @@ function createSession(origin, memberId, rateLimit, cookies = new CookieJar()) {
   };
 }
 
-export function createAccountAccess({ origin, accounts, signInDir }) {
+export function createAccountAccess({ origin, accounts, signInDir, readDefaultPurchaseCap }) {
   const stateByAccount = new Map(Array.from(accounts, ([name, credentials]) => [name, {
     name, credentials, rateLimit: createForumRateLimit(), pending: Promise.resolve(),
     session: undefined, loginAwaitingVerification: false, attention: undefined,
@@ -186,6 +186,7 @@ export function createAccountAccess({ origin, accounts, signInDir }) {
     list() {
       return Array.from(accounts, ([account, { uid }]) => ({ account, uid }));
     },
+    readDefaultPurchaseCap,
     recoverSignIn(account, method) {
       return runForApproved(account, (state) => method === 'browser' ? verifyBrowser(state) : verifyOrdinary(state, true));
     },

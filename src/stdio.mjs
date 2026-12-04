@@ -11,6 +11,7 @@ import { createAccountAccess } from './forum-session.mjs';
 import { registerReplyTools } from './reply-tools.mjs';
 import { registerNoticeTools } from './notice-tools.mjs';
 import { registerMessageTools } from './message-tools.mjs';
+import { registerPurchaseTools } from './purchase-tools.mjs';
 
 try {
   const config = await loadConfiguration(process.env);
@@ -25,6 +26,7 @@ try {
   const withCreditEffect = createCreditEffectCoordinator({ origin: config.origin, effectDir: process.env.TSDM_EFFECT_DIR });
   registerCheckInTools(server, accountAccess, withCreditEffect);
   registerMessageTools(server, accountAccess);
+  registerPurchaseTools(server, accountAccess);
   await server.connect(new StdioServerTransport());
 } catch {
   console.error('Could not start TSDM MCP. Check the private account pool and harness approval files.');
