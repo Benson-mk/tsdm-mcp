@@ -1,5 +1,6 @@
 import { constants } from 'node:fs';
-import { open } from 'node:fs/promises';
+import { open, stat } from 'node:fs/promises';
+import { isAbsolute } from 'node:path';
 import { z } from 'zod';
 
 const alias = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/);
@@ -16,8 +17,8 @@ const poolSchema = z.object({
   accounts: z.record(z.string(), z.unknown()),
 });
 
-async function readPrivateJson(path) {
-  const file = await open(path, constants.O_RDONLY | constants.O_NONBLOCK);
+export async function readPrivateJson(path, flags = 0) {
+  const file = await open(path, constants.O_RDONLY | constants.O_NONBLOCK | flags);
   try {
     const info = await file.stat();
     if (!info.isFile() || info.uid !== process.getuid() || (info.mode & 0o077) !== 0) {
@@ -40,5 +41,13 @@ export async function loadConfiguration(environment) {
     if (!Object.hasOwn(pool.accounts, name)) throw new Error('Approved account is missing from the account pool.');
     accounts.set(name, account.parse(pool.accounts[name]));
   }
-  return { origin: pool.origin, accounts };
+  const signInDir = environment.TSDM_SIGN_IN_DIR;
+  if (signInDir) {
+    if (!isAbsolute(signInDir)) throw new Error('Private sign-in directory must be an absolute path.');
+    const info = await stat(signInDir);
+    if (!info.isDirectory() || info.uid !== process.getuid() || (info.mode & 0o077) !== 0) {
+      throw new Error('Sign-in directory must be private and owned by the launching user.');
+    }
+  }
+  return { origin: pool.origin, accounts, signInDir };
 }

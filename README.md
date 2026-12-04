@@ -36,6 +36,7 @@ In the harness’s local MCP configuration, set the command to the absolute path
 | --- | --- |
 | `TSDM_ACCOUNT_POOL` | Absolute path to the private account-pool JSON file |
 | `TSDM_HARNESS_APPROVALS` | Absolute path to the approval JSON file for this harness |
+| `TSDM_SIGN_IN_DIR` | Optional absolute path to this harness’s owner-only [browser recovery directory](docs/ticket-19-replay.md) |
 
 A launch with no approval file configured, or with an empty `accounts` array, has no approved accounts. Configuration is loaded at startup. Restart the harness’s MCP process after changing it. The files and the harness’s launch settings are controlled by the same local user.
 
@@ -46,9 +47,10 @@ To use the pool from two harnesses, point both at the same account-pool file and
 | Tool | Input | Result |
 | --- | --- | --- |
 | `list_approved_accounts` | `{}` | `{ "accounts": [{ "account": "A", "uid": "101" }] }` for a harness approved for A |
+| `recover_sign_in` | `{ "account": "A", "method": "browser" }` or `{ "account": "A", "method": "ordinary" }` | Status of the deliberate recovery. A verified result identifies A’s UID. |
 | `read_spendable_balance` | `{ "account": "A" }` | `status`, `account`, `uid`, `amount`, `creditType` (`tsb`) and `creditName` (`天使币`) |
 
-Every balance read starts with a fresh SDK identity check. On confirmed sign-out the server can try one ordinary sign-in with the configured credentials and then check the new session’s UID. Forum cookies stay in an in-memory jar scoped to that account and process. On a missing selection, missing approval, unverified identity, wrong account, required sign-in attention, or unavailable credit balance, the tool returns an MCP error result with a status and no amount.
+Every balance read starts with a fresh SDK identity check. On confirmed sign-out the server can try one ordinary sign-in with the configured credentials and then check the new session’s UID. Forum cookies stay in an in-memory jar scoped to that account and process. On a missing selection, missing approval, unverified identity, wrong account, required sign-in attention, or unavailable credit balance, the tool returns an MCP error result with a status and no amount. When A needs interactive attention, follow the [private sign-in steps](docs/ticket-19-replay.md) and then start any new forum work explicitly.
 
 ## Replay ticket #17
 

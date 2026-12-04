@@ -17,6 +17,17 @@ export function registerAccountTools(server, accountAccess) {
     annotations: { readOnlyHint: true, openWorldHint: false },
   }, async () => toolResult({ accounts: accountAccess.list() }));
 
+  server.registerTool('recover_sign_in', {
+    description: 'After the user authorizes sign-in recovery, verify a private browser session import or make one ordinary sign-in attempt after confirmed sign-out. Then start new work explicitly.',
+    inputSchema: {
+      account: z.string().optional().describe('Select a previously approved account explicitly.'),
+      method: z.enum(['browser', 'ordinary']).describe('Use the user’s private browser export or deliberately retry ordinary sign-in.'),
+    },
+  }, async ({ account, method }) => {
+    const result = await accountAccess.recoverSignIn(account, method);
+    return toolResult(result, result.status !== 'verified');
+  });
+
   server.registerTool('read_spendable_balance', {
     description: 'Read spendable 天使币 (tsb) for an explicitly selected approved forum account.',
     annotations: readOnly,
@@ -26,6 +37,11 @@ export function registerAccountTools(server, accountAccess) {
   }, async ({ account }) => {
     const result = await accountAccess.withVerifiedAccount(account, async (options, uid) => {
       const balance = await createCreditsClient(options).readCreditBalance();
+      if (balance.kind === 'session-changed' ||
+          (balance.kind === 'refused' && ['login', '401'].includes(balance.code))) {
+        return { status: 'session_interrupted', account, dispatch: 'possible' };
+      }
+      if (balance.kind === 'network') return { status: 'outcome_unknown', account, dispatch: 'possible' };
       if (balance.kind !== 'credit-balance' || balance.memberId !== uid) {
         return { status: 'balance_unavailable', account };
       }
