@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { CookieJar } from 'tough-cookie';
 import { createAccountClient } from 'tsdm-sdk';
+import { createForumRateLimit } from './forum-rate-limit.mjs';
+import { closePrivateSignIn, importForumCookies, openPrivateSignIn } from './private-sign-in.mjs';
 
-function createSession(origin, memberId) {
+function createSession(origin, memberId, rateLimit, cookies = new CookieJar()) {
   const continuity = randomUUID();
   const owner = Object.freeze({ memberId, continuity });
-  const cookies = new CookieJar();
   const transport = {
     async request(url, options) {
       const target = new URL(url);
@@ -15,6 +16,8 @@ function createSession(origin, memberId) {
             session.continuity !== continuity || session.memberId !== memberId)) {
         throw new Error('Forum request does not match its origin or session.');
       }
+      // The SDK may try a native read after a rate-limited status response.
+      if (rateLimit.remaining()) throw new Error('Forum cooldown is active.');
       const headers = new Headers(options.headers);
       headers.set('Cache-Control', 'no-cache');
       const cookie = await cookies.getCookieString(url);
@@ -28,8 +31,14 @@ function createSession(origin, memberId) {
         redirect: 'manual',
         signal: AbortSignal.timeout(10_000),
       });
-      for (const value of response.headers.getSetCookie()) {
-        await cookies.setCookie(value, url, { ignoreError: true });
+      let body;
+      try {
+        for (const value of response.headers.getSetCookie()) {
+          await cookies.setCookie(value, url, { ignoreError: true });
+        }
+        body = await response.text();
+      } finally {
+        rateLimit.observe(response, body);
       }
       return {
         url: response.url,
@@ -37,7 +46,7 @@ function createSession(origin, memberId) {
         location: response.headers.get('location') ?? undefined,
         contentType: response.headers.get('content-type') ?? '',
         redirect: response.type === 'opaqueredirect' ? 'opaque' : response.redirected ? 'followed' : 'none',
-        body: await response.text(),
+        body,
       };
     },
   };
@@ -47,55 +56,147 @@ function createSession(origin, memberId) {
   };
 }
 
-function verifyMember(identity, uid) {
-  if (identity.kind !== 'member') return 'identity_unverified';
-  if (identity.id !== uid) return 'wrong_account';
-  return 'ok';
-}
-
-async function signIn(session, credentials) {
-  const form = await session.account.openLoginForm();
-  if (form.kind !== 'login-form' || form.needsVerificationImage) return 'sign_in_required';
-  const receipt = await session.account.submitLogin(form, credentials);
-  if (receipt.kind === 'signed-in' && receipt.identity.id !== credentials.uid) return 'wrong_account';
-  if (receipt.kind !== 'signed-in' && receipt.kind !== 'uncertain') return 'sign_in_required';
-  return verifyMember(await session.account.readIdentity(), credentials.uid);
-}
-
-export function createAccountAccess({ origin, accounts }) {
-  const stateByAccount = new Map(Array.from(accounts, ([name, entry]) => [name, {
-    credentials: entry, session: undefined, pending: Promise.resolve(),
+export function createAccountAccess({ origin, accounts, signInDir }) {
+  const stateByAccount = new Map(Array.from(accounts, ([name, credentials]) => [name, {
+    name, credentials, rateLimit: createForumRateLimit(), pending: Promise.resolve(),
+    session: undefined, loginAwaitingVerification: false, attention: undefined,
   }]));
+
+  function runForApproved(account, run) {
+    if (account === undefined) return { status: 'account_required' };
+    const state = stateByAccount.get(account);
+    if (!state) return { status: 'account_not_approved' };
+    // Keep the jar and recovery state ordered for this account in this process.
+    const operation = state.pending.then(() => run(state));
+    state.pending = operation.then(() => undefined, () => undefined);
+    return operation;
+  }
+
+  const newSession = (state, cookies) => createSession(origin, state.credentials.uid, state.rateLimit, cookies);
+  const failure = (state, status, extra) => ({ status, account: state.name, ...extra });
+
+  function cooldown(state) {
+    const retryAfterSeconds = state.rateLimit.remaining();
+    return retryAfterSeconds ? failure(state, 'rate_limited', { retryAfterSeconds }) : undefined;
+  }
+
+  async function requireAttention(state, status, reason) {
+    const attention = state.attention ??= {};
+    attention.status = status;
+    if (signInDir && !attention.handoff) {
+      try {
+        attention.handoff = await openPrivateSignIn(signInDir, { account: state.name, reason, origin });
+      } catch {
+        // Paths and filesystem diagnostics belong to the local user.
+      }
+    }
+    return attentionResult(state);
+  }
+
+  function attentionResult(state, status = state.attention.status) {
+    const handoff = state.attention.handoff;
+    return failure(state, status, signInDir && {
+      nextStep: handoff ? 'private_browser_sign_in' : 'check_private_sign_in_setup',
+    });
+  }
+
+  async function adopt(state, session) {
+    state.session = session;
+    state.loginAwaitingVerification = false;
+    await closePrivateSignIn(state.attention?.handoff);
+    state.attention = undefined;
+    return { status: 'verified', account: state.name, uid: state.credentials.uid };
+  }
+
+  async function wrongAccount(state) {
+    state.session = undefined;
+    state.loginAwaitingVerification = false;
+    return requireAttention(state, 'wrong_account', 'different_member');
+  }
+
+  function unverified(state) {
+    const extra = state.loginAwaitingVerification && { loginDispatch: 'possible', nextStep: 'deliberate_recovery' };
+    return failure(state, 'identity_unverified', extra);
+  }
+
+  async function verifyOrdinary(state, deliberate) {
+    const limited = cooldown(state);
+    if (limited) return limited;
+    if (state.attention && !deliberate) return attentionResult(state);
+    // Keep the attempted jar across uncertain login replies so a later identity read can settle it.
+    const session = state.session ??= newSession(state);
+    const identity = await session.account.readIdentity();
+    if (identity.kind === 'member') {
+      return identity.id === state.credentials.uid ? adopt(state, session) : wrongAccount(state);
+    }
+    const afterIdentity = cooldown(state);
+    if (afterIdentity) return afterIdentity;
+    if (identity.kind !== 'guest' || (state.loginAwaitingVerification && !deliberate)) return unverified(state);
+
+    const attempt = state.session = newSession(state);
+    const form = await attempt.account.openLoginForm();
+    const afterForm = cooldown(state);
+    if (afterForm) return afterForm;
+    if (form.kind === 'browser' || (form.kind === 'login-form' && form.needsVerificationImage)) {
+      return requireAttention(state, 'sign_in_required', 'interactive_verification');
+    }
+    if (form.kind !== 'login-form') return unverified(state);
+
+    state.loginAwaitingVerification = true;
+    const receipt = await attempt.account.submitLogin(form, state.credentials);
+    if (receipt.kind === 'refused' || receipt.kind === 'invalid') {
+      state.loginAwaitingVerification = false;
+      return requireAttention(state, 'sign_in_required', receipt.kind === 'refused' ? 'login_refused' : 'ordinary_sign_in_unavailable');
+    }
+    if (receipt.kind === 'signed-in' && receipt.identity.id !== state.credentials.uid) return wrongAccount(state);
+    const afterSubmit = cooldown(state);
+    if (afterSubmit) return { ...afterSubmit, loginDispatch: 'possible' };
+
+    const confirmed = await attempt.account.readIdentity();
+    if (confirmed.kind === 'member') {
+      return confirmed.id === state.credentials.uid ? adopt(state, attempt) : wrongAccount(state);
+    }
+    const afterConfirmation = cooldown(state);
+    return afterConfirmation ? { ...afterConfirmation, loginDispatch: 'possible' } : unverified(state);
+  }
+
+  async function verifyBrowser(state) {
+    if (!signInDir) return failure(state, 'sign_in_required', { nextStep: 'check_private_sign_in_setup' });
+    const limited = cooldown(state);
+    if (limited) return limited;
+    if (!state.attention) await requireAttention(state, 'sign_in_required', 'browser_requested');
+    const attention = state.attention;
+    if (!attention.handoff) return attentionResult(state);
+    try {
+      const cookies = await importForumCookies(attention.handoff.session, origin);
+      if (cookies) attention.imported = newSession(state, cookies);
+    } catch {
+      return attentionResult(state, 'session_import_invalid');
+    }
+    const session = attention.imported;
+    if (!session) return attentionResult(state);
+    const identity = await session.account.readIdentity();
+    if (identity.kind === 'member' && identity.id === state.credentials.uid) return adopt(state, session);
+    if (identity.kind === 'member' || identity.kind === 'guest') attention.imported = undefined;
+    if (identity.kind === 'member') return attentionResult(state, 'wrong_account');
+    return cooldown(state) ?? attentionResult(state, 'identity_unverified');
+  }
 
   return {
     list() {
       return Array.from(accounts, ([account, { uid }]) => ({ account, uid }));
     },
-    async withVerifiedAccount(account, run) {
-      if (account === undefined) return { status: 'account_required' };
-      const state = stateByAccount.get(account);
-      if (!state) return { status: 'account_not_approved' };
-
-      // Keep writes to this cookie jar ordered through verification and the SDK operation.
-      const operation = state.pending.then(async () => {
-        const { credentials } = state;
-        let session = state.session ?? createSession(origin, credentials.uid);
-        const identity = await session.account.readIdentity();
-        let status;
-        if (identity.kind === 'guest') {
-          state.session = undefined;
-          session = createSession(origin, credentials.uid);
-          status = await signIn(session, credentials);
-        } else {
-          status = verifyMember(identity, credentials.uid);
+    recoverSignIn(account, method) {
+      return runForApproved(account, (state) => method === 'browser' ? verifyBrowser(state) : verifyOrdinary(state, true));
+    },
+    withVerifiedAccount(account, run) {
+      return runForApproved(account, async (state) => {
+        const result = await verifyOrdinary(state, false);
+        if (result.status !== 'verified') {
+          return signInDir ? { ...result, dispatch: 'not_dispatched' } : result;
         }
-        if (status === 'wrong_account') state.session = undefined;
-        if (status !== 'ok') return { status, account };
-        state.session = session;
-        return run(session.options, credentials.uid);
+        return run(state.session.options, state.credentials.uid);
       });
-      state.pending = operation.then(() => undefined, () => undefined);
-      return operation;
     },
   };
 }

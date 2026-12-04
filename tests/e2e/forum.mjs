@@ -12,7 +12,8 @@ export const balances = Object.freeze({
 const ajax = (body) => `<?xml version="1.0"?><root><![CDATA[${body}]]></root>`;
 const token = () => randomBytes(16).toString('hex');
 
-export async function startForum(directory, { handleRoute, statusFields, traceSessions = false } = {}) {
+export async function startForum(directory, { handleRoute, statusFields, traceSessions = false,
+  beforeRoute, afterLogin } = {}) {
   const certificate = join(directory, 'fixture.crt');
   const key = join(directory, 'fixture.key');
   const opensslConfig = join(directory, 'fixture-openssl.cnf');
@@ -63,6 +64,18 @@ subjectAltName = IP:127.0.0.1
     const actor = signedIn?.actor ?? 'guest';
     const session = signedIn?.label ?? null;
     const log = (operation, facts) => record(request, operation, actor, facts, session);
+    const issueSession = (name) => {
+      const cookie = token();
+      const label = `session-${++issuedSessions}`;
+      sessions.set(cookie, { actor: name, label });
+      response.setHeader('Set-Cookie', `session=${cookie}; Path=/; Secure; HttpOnly`);
+      return label;
+    };
+    const context = {
+      request, response, url, actor, session, uid: balances[actor]?.uid ?? '0',
+      record: log, answer: (body, status) => answer(response, body, status),
+    };
+    if (beforeRoute && await beforeRoute({ ...context, issueSession, expireSession: () => sessions.delete(cookies.get('session')) })) return;
     if (request.method === 'GET' && url.pathname === '/plugin.php' &&
         query.get('id') === 'tsdmapp:api' && query.get('action') === 'status') {
       const observed = actor === 'A' && identityFault ? identityFault : actor;
@@ -115,11 +128,9 @@ subjectAltName = IP:127.0.0.1
           record(request, 'login-submit', alias ?? 'unknown');
           return answer(response, ajax("<script>errorhandle_login('Refused');</script>"));
         }
-        const cookie = token();
-        const label = `session-${++issuedSessions}`;
-        sessions.set(cookie, { actor: alias, label });
-        record(request, 'login-submit', alias, {}, label);
-        response.setHeader('Set-Cookie', `session=${cookie}; Path=/; Secure; HttpOnly`);
+        const submitted = (label) => record(request, 'login-submit', alias, {}, label);
+        if (afterLogin && await afterLogin({ ...context, alias, submitted, issueSession })) return;
+        submitted(issueSession(alias));
         return answer(response, ajax(`<script>succeedhandle_login('/', 'Welcome', {'username':'fixture-member','uid':'${balances[alias].uid}'});</script>`));
       }
     }
@@ -134,10 +145,7 @@ subjectAltName = IP:127.0.0.1
       log('bank');
       return answer(response, { savings: balances[actor]?.bankTsb ?? 0 });
     }
-    if (handleRoute && await handleRoute({
-      request, response, url, actor, session, uid: balances[actor]?.uid ?? '0',
-      record: log, answer: (body, status) => answer(response, body, status),
-    })) return;
+    if (handleRoute && await handleRoute(context)) return;
     log('unexpected');
     return answer(response, { ok: 0 }, 404);
   }
@@ -160,6 +168,10 @@ subjectAltName = IP:127.0.0.1
     origin,
     requests,
     setIdentityFault(fault) { identityFault = fault; },
+    expireSession(label) {
+      for (const [cookie, entry] of sessions) if (entry.label === label) return sessions.delete(cookie);
+      return false;
+    },
     setSpendableTsb(actor, amount) { wallet.set(actor, amount); },
     holdNextBalance() {
       if (nextBalance) throw new Error('A fixture balance hold is already queued.');
