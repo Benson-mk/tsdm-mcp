@@ -4,6 +4,8 @@ Use this worksheet to compare what the fictional forum observed with what the re
 
 ## Reproduce the run
 
+Run `npm run qualify:v1` from a clean checkout. See the [qualification command](v1-qualification.md) for prerequisites and the generated report.
+
 - Identify the MCP candidate, SDK release and fixture revision(s). Give the single command a reviewer can run from a clean checkout without real credentials.
 - Describe the reset state: fictional accounts, harness approvals, balances, caps, access and prior claims relevant to the cases. Identify which harnesses launched independently on the same machine.
 - List a result for every required case. A missing, skipped, failed, unverifiable or privacy-unsafe case means **not qualified**. SDK-only results can be supporting references, not passing MCP cases.

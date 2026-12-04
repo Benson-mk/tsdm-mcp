@@ -8,7 +8,8 @@
   },
   "scripts": {
     "start": "node src/stdio.mjs",
-    "test:e2e": "node tests/e2e/replay.mjs"
+    "test:e2e": "node tests/e2e/replay.mjs",
+    "qualify:v1": "node tests/e2e/qualify-v1.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",
