@@ -64,9 +64,27 @@ function boardView({ id, title, pages, threads }) {
   return { id, title, pages, threads: threads.map(({ id, label, url }) => ({ id, label, url })) };
 }
 
-function threadView({ id, title, pages, target, posts }) {
+function isAttachmentAddress(address, origin) {
+  const url = URL.parse(address, origin);
+  return url?.origin === origin && url.pathname === '/forum.php' && url.searchParams.get('mod') === 'attachment';
+}
+
+function publicThreadContent(nodes, origin) {
+  return nodes.map((node) => {
+    if (node.kind === 'text') return node;
+    const children = publicThreadContent(node.children, origin);
+    if (node.kind === 'unsupported') {
+      const { media, ...rest } = node;
+      return { ...rest, ...(media && !isAttachmentAddress(media.url, origin) && { media }), children };
+    }
+    const attributes = Object.fromEntries(Object.entries(node.attributes).filter(([, value]) => !isAttachmentAddress(value, origin)));
+    return { ...node, attributes, children };
+  });
+}
+
+function threadView({ id, title, pages, target, posts }, _account, _uid, origin) {
   return { id, title, pages, target, posts: posts.map(({ id, authorId, content, url, restriction, promoted }) => ({
-    id, authorId, content, url, ...(restriction && { restriction }), ...(promoted && { promoted }),
+    id, authorId, content: publicThreadContent(content, origin), url, ...(restriction && { restriction }), ...(promoted && { promoted }),
   })) };
 }
 
@@ -82,12 +100,12 @@ export function registerDiscoveryTools(server, accountAccess) {
   function register(name, description, inputSchema, kind, invoke, project, annotations = readOnly) {
     server.registerTool(name, { description, annotations, inputSchema: { account: accountInput, ...inputSchema } }, async (input) => {
       const { account } = input;
-      const result = await accountAccess.withVerifiedAccount(account, async (options, uid) => {
+      const result = await accountAccess.withVerifiedAccount(account, async (options, uid, reportWrongAccount) => {
         const response = await invoke(forumClient(options), input, uid, options.origin);
-        if (response.account?.kind === 'member' && response.account.id !== uid) return { status: 'wrong_account', account, uid };
+        if (response.account?.kind === 'member' && response.account.id !== uid) return { ...await reportWrongAccount(), uid };
         if (response.kind !== kind) return { status: response.kind, account, uid };
         if (response.account.kind !== 'member') return { status: 'identity_unverified', account, uid };
-        return { status: 'ok', account, uid, [kind]: project(kind === 'search' ? response : response[kind], account, uid) };
+        return { status: 'ok', account, uid, [kind]: project(kind === 'search' ? response : response[kind], account, uid, options.origin) };
       });
       return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result,
         ...(result.status !== 'ok' && { isError: true }) };

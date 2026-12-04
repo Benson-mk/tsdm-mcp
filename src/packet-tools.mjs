@@ -71,26 +71,27 @@ export function registerPacketTools(server, accountAccess, withCreditEffect) {
   server.registerTool('claim_red_packet', {
     description: 'Deliberately claim one daily, thread, or supplied-link award packet as the selected member.',
     annotations: sendAnnotations, inputSchema: { ...targetInput, awardURL: z.string().optional(), password: z.string().optional() },
-  }, async ({ account, path, threadId, awardURL, password }, { signal }) => {
-    let unresolved;
-    const result = await withCreditEffect(accountAccess, { account, signal,
-      async reconcile(options, uid, marker) {
-        const kind = `${path}-packet`;
-        if (marker.kind !== kind || marker.threadId !== threadId) return;
-        if (path === 'award' && (!awardURL || marker.linkHash !== createHash('sha256').update(awardURL).digest('hex'))) return;
-        const record = await readClaimRecord(createPacketClient(options), { ...marker, uid });
+  }, async ({ account, path, threadId, awardURL, password }, request) => {
+    const invalidTarget = (path === 'daily') === Boolean(threadId) || (path === 'award') !== Boolean(awardURL) ||
+      (password !== undefined && path !== 'thread');
+    const kind = `${path}-packet`;
+    const linkHash = awardURL && createHash('sha256').update(awardURL).digest('hex');
+    const result = await withCreditEffect(accountAccess, { account, request,
+      async onPending(options, uid, marker) {
+        const base = { account, uid, path, ...(threadId && { threadId }) };
+        if (invalidTarget) return { result: { status: 'invalid-input', ...base } };
+        const exact = marker.kind === kind && marker.threadId === threadId && marker.linkHash === linkHash;
+        const record = exact && await readClaimRecord(createPacketClient(options), { ...marker, uid });
         if (record?.status === 'claim-observed') {
           const { status, ...facts } = record;
-          return { status, account, uid, path, threadId, ...facts };
+          return { settled: true, result: { status, ...base, ...facts } };
         }
-        const { status = 'unknown', pendingEffect = marker.kind, ...facts } = record ?? {};
-        unresolved = { status, account, uid, path, ...(threadId && { threadId }), ...facts, pendingEffect };
+        return { result: { status: 'unknown', ...base, pendingEffect: marker.kind, ...record } };
       },
     }, async (options, uid, guard) => {
       const base = { account, uid, path, ...(threadId && { threadId }) };
-      if ((path === 'daily') === Boolean(threadId) || (path === 'award') !== Boolean(awardURL) ||
-          (password !== undefined && path !== 'thread')) return { status: 'invalid-input', ...base };
-      const marker = { kind: `${path}-packet`, ...(threadId && { threadId }) };
+      if (invalidTarget) return { status: 'invalid-input', ...base };
+      const marker = { kind, ...(threadId && { threadId }), ...(linkHash && { linkHash }) };
       const client = createPacketClient({ ...options, transport: guard.transport(marker) });
       const facts = {};
       let prepared;
@@ -107,7 +108,6 @@ export function registerPacketTools(server, accountAccess, withCreditEffect) {
         if (view.packetId) marker.packetId = view.packetId;
         prepared = client.prepareClaim(view);
       } else {
-        marker.linkHash = createHash('sha256').update(awardURL).digest('hex');
         prepared = client.prepareAwardClaim(threadId, awardURL);
       }
       if (prepared.kind !== 'packet-ready') return { status: prepared.kind, ...base, ...facts };
@@ -125,6 +125,6 @@ export function registerPacketTools(server, accountAccess, withCreditEffect) {
       }
       return { status: 'unknown', ...base, ...facts, pendingEffect: marker.kind };
     });
-    return toolResult(unresolved ?? result);
+    return toolResult(result);
   });
 }

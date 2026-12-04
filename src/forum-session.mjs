@@ -95,11 +95,14 @@ export function createAccountAccess({ origin, accounts, signInDir, readDefaultPu
     return attentionResult(state);
   }
 
+  function privateSignInSetup() {
+    return { nextStep: 'check_private_sign_in_setup',
+      guidance: 'Configure TSDM_SIGN_IN_DIR as an absolute owner-only directory and restart this harness. Run recover_sign_in explicitly before starting new work.' };
+  }
+
   function attentionResult(state, status = state.attention.status) {
     const handoff = state.attention.handoff;
-    return failure(state, status, signInDir && {
-      nextStep: handoff ? 'private_browser_sign_in' : 'check_private_sign_in_setup',
-    });
+    return failure(state, status, handoff ? { nextStep: 'private_browser_sign_in' } : privateSignInSetup());
   }
 
   async function adopt(state, session) {
@@ -163,7 +166,7 @@ export function createAccountAccess({ origin, accounts, signInDir, readDefaultPu
   }
 
   async function verifyBrowser(state) {
-    if (!signInDir) return failure(state, 'sign_in_required', { nextStep: 'check_private_sign_in_setup' });
+    if (!signInDir) return failure(state, 'sign_in_required', privateSignInSetup());
     const limited = cooldown(state);
     if (limited) return limited;
     if (!state.attention) await requireAttention(state, 'sign_in_required', 'browser_requested');
@@ -196,9 +199,9 @@ export function createAccountAccess({ origin, accounts, signInDir, readDefaultPu
       return runForApproved(account, async (state) => {
         const result = await verifyOrdinary(state, false);
         if (result.status !== 'verified') {
-          return signInDir ? { ...result, dispatch: 'not_dispatched' } : result;
+          return { ...result, dispatch: 'not_dispatched' };
         }
-        return run(state.session.options, state.credentials.uid);
+        return run(state.session.options, state.credentials.uid, () => wrongAccount(state));
       });
     },
   };

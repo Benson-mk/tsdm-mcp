@@ -15,16 +15,18 @@ const sdk = JSON.parse(await readFile('node_modules/tsdm-sdk/package.json', 'utf
 const lock = JSON.parse(await readFile('package-lock.json', 'utf8'));
 const fixture = createPaidThreadFixture();
 const approvals = { H1: ['A', 'B'], H2: ['A'] };
+const aliasHarness = { name: 'H3', approvals: ['Alternate'], uid: '101' };
 const report = { ticket: 28, candidate: { revision: git('rev-parse', 'HEAD'), dirty: Boolean(git('status', '--porcelain')) },
   sdk: { version: sdk.version, integrity: lock.packages['node_modules/tsdm-sdk'].integrity },
   fixture: { sha256: await hash('./paid-thread-forum.mjs'), sharedForumSha256: await hash('./forum.mjs'),
     harnessSha256: await hash('./harness.mjs'), reset: { accounts: { A: '101', B: '202' }, approvals, signedInSessions: 0,
-      savedDefaultCap: null, targets, ...fixture.snapshot() } }, cases: [] };
+      savedDefaultCap: null, aliasHarness, targets, ...fixture.snapshot() } }, cases: [] };
 const directory = await mkdtemp(join(tmpdir(), 'tsdm-mcp-purchase-caps-'));
 let forum;
 let pool;
 const clients = new Map();
 let savedDefaultCap = null;
+let aliasCaps;
 const assess = 'assess_paid_thread_purchase';
 const req = (operation, actor, facts = {}) => ({ operation, actor, method: operation === 'login-submit' ? 'POST' : 'GET', ...facts });
 const status = (actor) => req('status', actor, { identity: actor });
@@ -46,14 +48,20 @@ const counts = (requests) => {
     bank: count('bank'), asB: requests.filter(({ actor }) => actor === 'B').length,
     unexpected: count('unexpected') + count('fixture-error') };
 };
-const snapshot = () => ({ savedDefaultCap, ...fixture.snapshot() });
+const snapshot = () => ({ savedDefaultCap, ...(aliasCaps && { aliasCaps }), ...fixture.snapshot() });
 let privateValues = [];
 
-async function setDefault(value) {
+async function setDefault(value, aliasCap) {
   const account = { ...forum.accounts.A, ...(value !== null && { defaultPurchaseCap: value }) };
-  const next = await writePrivateJson(join(directory, 'next.json'), { origin: forum.origin, accounts: { ...forum.accounts, A: account } });
+  const accounts = { ...forum.accounts, A: account };
+  if (aliasCap !== undefined) {
+    accounts.Alternate = { ...forum.accounts.A, ...(aliasCap !== null && { defaultPurchaseCap: aliasCap }) };
+    accounts.Incomplete = { uid: '101', defaultPurchaseCap: 99 };
+  }
+  const next = await writePrivateJson(join(directory, 'next.json'), { origin: forum.origin, accounts });
   await rename(next, pool);
   savedDefaultCap = value;
+  aliasCaps = aliasCap === undefined ? undefined : { A: value, Alternate: aliasCap };
 }
 async function call(id, harness, input, trace, expectedData, isError = false, tool = assess) {
   const start = forum.requests.length;
@@ -99,9 +107,9 @@ try {
   const start = forum.requests.length;
   const before = snapshot();
   const tools = (await clients.get('H1').listTools()).tools;
-  const expectedToolCheck = { counts: counts([]), state: before, mutationTools: [] };
-  const observedToolCheck = { counts: counts(forum.requests.slice(start)), state: snapshot(),
-    mutationTools: tools.filter(({ name }) => /(?:set|change|clear).*cap/.test(name)).map(({ name }) => name) };
+  const expectedToolCheck = { orderedRequests: [], counts: counts([]), state: before, caller: { mutationTools: [] } };
+  const observedToolCheck = { orderedRequests: forum.requests.slice(start), counts: counts(forum.requests.slice(start)), state: snapshot(),
+    caller: { mutationTools: tools.filter(({ name }) => /(?:set|change|clear).*cap/.test(name)).map(({ name }) => name) } };
   report.cases.push({ id: 'agent-has-no-cap-mutation-tool', harness: 'H1', input: assessInput,
     expected: expectedToolCheck, observed: observedToolCheck,
     verdict: isDeepStrictEqual(expectedToolCheck, observedToolCheck) ? 'pass' : 'fail' });
@@ -132,6 +140,20 @@ try {
   await assessThread('structured-history-alone-does-not-qualify-native-currency', 'H1', '49', [
     a, thread('49'), thread('49'), offer('49', { refused: true }), a, history('49', 'structured'),
   ], 'unknown_credit', { quote: quote(10, null), effectiveCap: cap(10, 'one_time') }, 10);
+  fixture.setWallet('A', 30);
+  await setDefault(10, 13);
+  clients.set(aliasHarness.name, await startHarness({ ...aliasHarness, pool, directory, certificate: forum.certificate }));
+  const alternate = { account: 'Alternate', threadId: '44' };
+  const alternateResult = (status, facts) => ({ ...base('44', status, facts), account: 'Alternate' });
+  await call('conflicting-alias-caps-stop-original-alias', 'H1', assessInput, [a, thread('44')], base('44', 'cap_configuration_unavailable'), true);
+  await call('conflicting-alias-caps-stop-alternate-alias', 'H3', alternate, [...signIn, thread('44')], alternateResult('cap_configuration_unavailable'), true);
+  await setDefault(10, null);
+  await call('set-and-missing-alias-caps-also-conflict', 'H3', alternate, [a, thread('44')], alternateResult('cap_configuration_unavailable'), true);
+  await setDefault(13, 13);
+  const sharedCap = { quote: quote(12), effectiveCap: cap(13), spendableTsb: 30 };
+  await assessThread('canonical-cap-after-shared-pool-edit-original', 'H1', '44', withWallet('44', 30), 'eligible', sharedCap);
+  await call('canonical-cap-after-shared-pool-edit-alternate', 'H3', alternate, withWallet('44', 30),
+    alternateResult('eligible', { postId: targets['44'].postId, ...sharedCap }));
 } catch { report.setupFailure = 'fictional replay failed outside a tool call'; }
 finally {
   for (const [name, client] of clients) {
@@ -141,7 +163,7 @@ finally {
   await forum?.close();
   await rm(directory, { recursive: true, force: true });
 }
-report.verdict = report.cases.length === 17 && !report.setupFailure && !report.unexpectedStderr && !report.unsafeCallerResult &&
+report.verdict = report.cases.length === 22 && !report.setupFailure && !report.unexpectedStderr && !report.unsafeCallerResult &&
   report.cases.every(({ verdict }) => verdict === 'pass') ? 'pass' : 'fail';
 await mkdir('artifacts', { recursive: true });
 await writeFile(reportPath, `${JSON.stringify(report, null, 2)}\n`);

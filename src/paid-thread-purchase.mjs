@@ -89,11 +89,19 @@ async function observePurchasedOpening(client, target) {
   return null;
 }
 
-export async function reconcilePaidThreadPurchase(options, uid, account, threadId, marker) {
-  if (marker.kind !== markerKind || marker.threadId !== threadId || !marker.postId) return;
-  const verifiedAccess = await observePurchasedOpening(createTradeClient(options), marker);
-  return { status: verifiedAccess === true ? 'access_observed' : 'unknown', account, uid, threadId, postId: marker.postId,
-    ...purchaseEvidence('unknown', verifiedAccess) };
+export async function observePendingPaidThread(options, uid, account, threadId, marker) {
+  const client = createTradeClient(options);
+  const base = { account, uid, threadId };
+  if (marker.kind === markerKind && marker.threadId === threadId && marker.postId) {
+    const verifiedAccess = await observePurchasedOpening(client, marker);
+    return { settled: verifiedAccess === true, result: { status: verifiedAccess === true ? 'access_observed' : 'unknown',
+      ...base, postId: marker.postId, ...purchaseEvidence('unknown', verifiedAccess) } };
+  }
+  const current = await client.readPaidThread(threadId);
+  if (current.kind === 'paid-thread' && current.thread.access === 'accessible') {
+    return { result: { status: 'already_accessible', ...base, postId: current.thread.postId, ...purchaseEvidence('not_submitted', true) } };
+  }
+  return { result: { status: 'unknown', ...base, pendingEffect: marker.kind } };
 }
 
 export async function buyPaidThread(options, uid, account, threadId, getCap, guard) {

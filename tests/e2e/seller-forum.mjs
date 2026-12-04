@@ -22,6 +22,7 @@ export function createSellerFixture() {
   let preflightChange;
   let hold;
   let loss;
+  let interruptReadback = false;
 
   function signed(aid, uid) {
     const secret = randomBytes(10).toString('hex');
@@ -50,7 +51,12 @@ export function createSellerFixture() {
     if (q.get('tid') !== threadId) return false;
     if (q.get('mod') === 'viewthread') {
       const unlocked = [...access[actor]].sort();
-      record('seller-thread', { threadId, unlocked });
+      record('seller-thread', { threadId, unlocked, ...(interruptReadback && { responseLost: true }) });
+      if (interruptReadback) {
+        interruptReadback = false;
+        response.destroy();
+        return true;
+      }
       answer({ ok: 1, type: 'thread', schema: 23, uid, thread: { tid: threadId }, posts: [{
         body_html: Object.keys(offers).map((aid) => row(aid, access[actor].has(aid) ? signed(aid, uid) : quotePath(aid), access[actor].has(aid))).join(''),
       }] });
@@ -68,7 +74,7 @@ export function createSellerFixture() {
       const formhash = randomBytes(12).toString('hex');
       privateValues.push(formhash);
       formHashes.set(session, { aid, formhash, price });
-      record('seller-offer', { threadId, aid, price });
+      record('seller-offer', { threadId, aid, price, ...(offers[aid].credit && { nativeCredit: offers[aid].credit }) });
       answer(`${memberMarker(uid)}<div id="um"></div><form id="attachpayform" method="post" action="${html(`/forum.php?mod=misc&action=attachpay&tid=${threadId}`)}">
 <h3><em>购买附件</em></h3><input type="hidden" name="aid" value="${aid}"><input type="hidden" name="formhash" value="${formhash}">
 <input type="hidden" name="referer" value="${html(source)}"><table><tr><td>售价(${offers[aid].credit ?? '天使币'})</td><td>${price ?? 'unknown'}</td></tr></table>
@@ -87,8 +93,11 @@ export function createSellerFixture() {
       answer({ ok: 0 }, 403);
       return true;
     }
-    const lost = loss === aid;
-    if (lost) loss = undefined;
+    const lost = loss?.aid === aid;
+    if (lost) {
+      interruptReadback = loss.interruptReadback;
+      loss = undefined;
+    }
     record('seller-payment', { threadId, aid, exactForm, outcome: lost ? 'response-lost' : 'acknowledged' });
     if (hold && hold.aid === aid) {
       const paused = hold;
@@ -107,7 +116,7 @@ export function createSellerFixture() {
   return {
     handleRoute, privateValues,
     changeAtPreflight(aid, price) { preflightChange = { aid, price, remaining: 1 }; },
-    losePaymentResponse(aid) { loss = aid; },
+    losePaymentResponse(aid, { interruptReadback = false } = {}) { loss = { aid, interruptReadback }; },
     holdPayment(aid) {
       const entered = Promise.withResolvers();
       const released = Promise.withResolvers();

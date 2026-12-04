@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { startForum } from './forum.mjs';
-import { observeToolResult, startHarness, writePrivateJson } from './harness.mjs';
+import { observeCreditContention, observeToolResult, startHarness, writePrivateJson } from './harness.mjs';
 import { createPaidThreadFixture, targets } from './paid-thread-forum.mjs';
 import { createCheckInFixture } from './check-in-forum.mjs';
 
@@ -43,8 +43,8 @@ const evidence = (paymentAcknowledgement, verifiedAccess) => ({ paymentAcknowled
 const terms = (price, spendableTsb, source = 'one_time') => ({ quote: { price, credit: 'tsb' }, effectiveCap: { amount: price, source }, spendableTsb });
 const result = (data, isError = false) => ({ outcome: 'tool-result', isError, data });
 const entitlement = (actor, threadId, debitTsb) => ({ actor, threadId, postId: targets[threadId].postId, debitTsb });
-const call = async (harness, tool, input, expected, isError = false) =>
-  observeToolResult(await harness.call(tool, input), expected, isError);
+const call = async (harness, tool, input, expected, isError = false, options) =>
+  observeToolResult(await harness.call(tool, input, options), expected, isError);
 
 async function scenario(id, input, { walletA = 3, requests, caller, changes = {}, faultPoint = null }, run) {
   const directory = await mkdtemp(join(tmpdir(), 'tsdm-mcp-paid-thread-'));
@@ -111,7 +111,7 @@ await scenario('queued-A-rechecks-access-and-H2-keeps-default-on-different-targe
 }, {
   walletA: 30, requests: [...atCapA, payment('A', '44', 'held'), opening('A', '44', true),
     ...signIn('A'), opening('A', '44', true), status('A'), opening('A', '45'), opening('A', '45'), offer('A', '45')],
-  caller: { H1: result(purchasedA), H2Queued: result(alreadyA), H2Other: result(above, true) }, changes: afterPurchaseA,
+  caller: { H1: result(purchasedA), H2Queued: result(alreadyA), H2Other: result(above, true), contentionObservedBeforeRelease: true }, changes: afterPurchaseA,
   faultPoint: 'H2 starts its same-account purchase while H1 payment is held before acceptance',
 }, async ({ launch, fixture }) => {
   const h1 = await launch('H1');
@@ -119,9 +119,11 @@ await scenario('queued-A-rechecks-access-and-H2-keeps-default-on-different-targe
   const gate = fixture.plan('A', 'held', true);
   const first = call(h1, buy, twelve, purchasedA);
   if (!await checkpoint(gate, first)) return first;
-  const second = call(h2, buy, { account: 'A', threadId: '44' }, alreadyA);
+  const contention = observeCreditContention();
+  const second = call(h2, buy, { account: 'A', threadId: '44' }, alreadyA, false, contention.options);
+  const contentionObservedBeforeRelease = await contention.before(second);
   gate.release();
-  return { H1: await first, H2Queued: await second, H2Other: await call(h2, buy, capAElsewhere, above, true) };
+  return { H1: await first, H2Queued: await second, H2Other: await call(h2, buy, capAElsewhere, above, true), contentionObservedBeforeRelease };
 });
 
 const shortA = { account: 'A', threadId: '42' };
@@ -157,7 +159,7 @@ const checkedA = checked('A', '101');
 const checkedB = checked('B', '202');
 await scenario('A-purchase-serializes-A-claim-while-B-progresses', { H1Purchase: twelve, H2Claim: { account: 'A' }, H1Independent: { account: 'B' } }, {
   walletA: 30, requests: [...atCapA, payment('A', '44', 'held'), ...checkIn('B'), opening('A', '44', true), ...checkIn('A')],
-  caller: { H1Purchase: result(purchasedA), H2Claim: result(checkedA), H1Independent: result(checkedB), bFinishedBeforeRelease: true },
+  caller: { H1Purchase: result(purchasedA), H2Claim: result(checkedA), H1Independent: result(checkedB), contentionObservedBeforeRelease: true, bFinishedBeforeRelease: true },
   changes: { ...afterPurchaseA, attendance: [{ actor: 'B', dayStart }, { actor: 'A', dayStart }] },
   faultPoint: 'A payment is held before acceptance until B check-in returns to H1',
 }, async ({ launch, fixture }) => {
@@ -166,10 +168,12 @@ await scenario('A-purchase-serializes-A-claim-while-B-progresses', { H1Purchase:
   const gate = fixture.plan('A', 'held', true);
   const purchase = call(h1, buy, twelve, purchasedA);
   if (!await checkpoint(gate, purchase)) return purchase;
-  const a = call(h2, 'check_in_daily', { account: 'A' }, checkedA);
+  const contention = observeCreditContention();
+  const a = call(h2, 'check_in_daily', { account: 'A' }, checkedA, false, contention.options);
+  const contentionObservedBeforeRelease = await contention.before(a);
   const b = call(h1, 'check_in_daily', { account: 'B' }, checkedB);
   const first = await Promise.race([b.then(() => 'B'), a.then(() => 'A')]).finally(gate.release);
-  return { H1Purchase: await purchase, H2Claim: await a, H1Independent: await b, bFinishedBeforeRelease: first === 'B' };
+  return { H1Purchase: await purchase, H2Claim: await a, H1Independent: await b, contentionObservedBeforeRelease, bFinishedBeforeRelease: first === 'B' };
 });
 
 const openedA = data('already_accessible', 'A', '44');
@@ -199,7 +203,35 @@ for (const visible of [true, false]) {
     });
 }
 
-report.verdict = report.cases.length === 7 && report.cases.every(({ verdict }) => verdict === 'pass') ? 'pass' : 'fail';
+const typedUncertain = data('access_observed', 'A', '44', { ...terms(12, 30), ...evidence('unknown', true) });
+await scenario('wire-acknowledgement-with-failed-sdk-readback-remains-unknown', { H1: twelve }, {
+  walletA: 30, requests: [...atCapA, payment('A', '44', 'acknowledged-with-readback-loss'),
+    { ...opening('A', '44', true), responseLost: true }, opening('A', '44', true)],
+  caller: result(typedUncertain), changes: afterPurchaseA,
+  faultPoint: 'return thread_pay_succeed, lose its SDK readback, then reveal access on the independent read',
+}, async ({ launch, fixture }) => {
+  fixture.plan('A', 'acknowledged-with-readback-loss');
+  return call(await launch('H1'), buy, twelve, typedUncertain);
+});
+
+const otherOpening = { account: 'A', threadId: '47' };
+const accessDuringPending = data('already_accessible', 'A', '47', evidence('not_submitted', true));
+const originalPending = data('unknown', 'A', '44', { ...terms(12, 30), ...evidence('unknown', false) });
+const stillPending = data('unknown', 'A', '44', evidence('unknown', false));
+await scenario('existing-opening-access-does-not-clear-a-different-pending-payment', { H1Original: twelve, H2: otherOpening, H2Retry: twelve }, {
+  walletA: 30, requests: [...atCapA, payment('A', '44', 'dropped-without-access'), opening('A', '44'),
+    ...signIn('A'), opening('A', '47', true), status('A'), opening('A', '44')],
+  caller: { H1Original: result(originalPending, true), H2: result(accessDuringPending), H2Retry: result(stillPending, true) },
+  faultPoint: 'lose the 44 payment response without an unlock, then check existing access to 47',
+}, async ({ launch, fixture }) => {
+  fixture.plan('A', 'dropped-without-access');
+  const H1Original = await call(await launch('H1'), buy, twelve, originalPending, true);
+  const second = await launch('H2');
+  return { H1Original, H2: await call(second, buy, otherOpening, accessDuringPending),
+    H2Retry: await call(second, buy, twelve, stillPending, true) };
+});
+
+report.verdict = report.cases.length === 9 && report.cases.every(({ verdict }) => verdict === 'pass') ? 'pass' : 'fail';
 await mkdir('artifacts', { recursive: true });
 await writeFile('artifacts/ticket-29.json', `${JSON.stringify(report, null, 2)}\n`);
 console.log(`Ticket #29 replay ${report.verdict}. Evidence written to artifacts/ticket-29.json.`);

@@ -36,17 +36,21 @@ export function registerSellerAttachmentTools(server, accountAccess, withCreditE
       ...selection, oneTimeCap: oneTimeCapInput,
       confirm: z.boolean().optional().describe('Set true only after the member authorizes this exact seller purchase.'),
     },
-  }, async ({ account, threadId, attachmentId, oneTimeCap, confirm }, { signal }) => {
+  }, async ({ account, threadId, attachmentId, oneTimeCap, confirm }, request) => {
     const target = { threadId, attachmentId };
     if (!confirm) return reply({ status: 'confirmation_required', account, ...target });
     const result = await withCreditEffect(accountAccess, {
-      account, signal,
-      async reconcile(options, uid, marker) {
-        if (marker.kind !== kind) return;
-        const current = await inspect(options, { threadId: marker.threadId, attachmentId: marker.attachmentId });
-        if (current.kind !== 'already-accessible') return;
-        return { status: 'access_verified', account, uid, threadId: marker.threadId, attachmentId: marker.attachmentId,
-          access: 'verified', acknowledgement: 'unknown', debit: 'unverified' };
+      account, request,
+      async onPending(options, uid, marker) {
+        const exact = marker.kind === kind && marker.threadId === threadId && marker.attachmentId === attachmentId;
+        const current = await inspect(options, target);
+        const base = { account, uid, ...target };
+        if (current.kind !== 'already-accessible') {
+          return { result: { status: 'unknown', ...base, pendingEffect: marker.kind } };
+        }
+        return exact ? { settled: true, result: { status: 'access_verified', ...base,
+          access: 'verified', acknowledgement: 'unknown', debit: 'unverified' } }
+          : { result: { status: 'already_accessible', ...base, access: 'verified' } };
       },
     }, async (options, uid, guard) => {
       const outcome = (status, details) => ({ status, account, uid, ...target, ...details });
@@ -58,7 +62,7 @@ export function registerSellerAttachmentTools(server, accountAccess, withCreditE
       try { effectiveCap = await resolvePurchaseCap(accountAccess, account, uid, oneTimeCap); } catch {
         return outcome('cap_configuration_unavailable');
       }
-      if (prepared.kind !== 'purchase-ready') return outcome('terms_unavailable', { quote: null, effectiveCap });
+      if (prepared.kind !== 'purchase-ready') return outcome('terms_unavailable', { quote: null, effectiveCap, terms: 'unestablished' });
       const { review } = prepared;
       const quote = purchaseQuote(review.amount, review.creditType);
       const stop = stopForQuote(quote, effectiveCap);

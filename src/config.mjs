@@ -56,7 +56,12 @@ export async function loadConfiguration(environment) {
     if (latest.origin !== pool.origin || !Object.hasOwn(latest.accounts, name) || account.parse(latest.accounts[name]).uid !== uid) {
       throw new Error('The configured acting account changed.');
     }
-    return defaultPurchaseCap.parse(latest.accounts[name].defaultPurchaseCap);
+    const cap = defaultPurchaseCap.parse(latest.accounts[name].defaultPurchaseCap);
+    for (const [otherName, entry] of Object.entries(latest.accounts)) {
+      if (otherName === name || !alias.safeParse(otherName).success || entry?.uid !== uid || !account.safeParse(entry).success) continue;
+      if (defaultPurchaseCap.parse(entry.defaultPurchaseCap) !== cap) throw new Error('Conflicting purchase caps for one forum account.');
+    }
+    return cap;
   }
   return { origin: pool.origin, accounts, signInDir, readDefaultPurchaseCap };
 }

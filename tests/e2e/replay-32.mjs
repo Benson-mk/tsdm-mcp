@@ -1,6 +1,7 @@
+import { writeReplayEvidence } from './replay-evidence.mjs';
 import { execFileSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
@@ -59,7 +60,10 @@ function retrieval({ request, response, url, actor, session, uid, answer, record
     const accessible = seller.snapshot().access[actor]?.includes(attachmentId) ?? false;
     record('purchased-attachment-source', { threadId, postId, attachmentId, accessible });
     const signature = btoa(`${attachmentId}|${randomBytes(12).toString('hex')}|1700000000|${uid}|${threadId}`);
-    if (accessible) signatures.set(signature, { actor, session });
+    if (accessible) {
+      signatures.set(signature, { actor, session });
+      privateValues.push(signature);
+    }
     const attachment = accessible ? `<dl class="tattl"><dd><p class="attnm"><a id="aid${attachmentId}" href="/forum.php?mod=attachment&amp;aid=${encodeURIComponent(signature)}">fixture-511.txt</a></p></dd></dl>` : '';
     answer(`<!doctype html><html><head><link rel="canonical" href="${url.origin}/forum.php?mod=viewthread&amp;tid=${threadId}"></head>
 <body><div id="um"><strong><a href="home.php?mod=space&amp;uid=${uid}">Fictional buyer ${actor}</a></strong></div>
@@ -89,9 +93,12 @@ function retrieval({ request, response, url, actor, session, uid, answer, record
 let forum;
 let harness;
 let failed = false;
+let privateValues = [];
 let actual = {};
 try {
   forum = await startForum(directory, { beforeRoute: (request) => retrieval(request) || seller.handleRoute(request), traceSessions: true });
+  privateValues = [forum.origin, directory, file.toString('base64'),
+    ...Object.values(forum.accounts).flatMap(({ identifier, password }) => [identifier, password])];
   const pool = await writePrivateJson(join(directory, 'pool.json'), { origin: forum.origin,
     accounts: { ...forum.accounts, A: { ...forum.accounts.A, defaultPurchaseCap: 10 } } });
   harness = await startHarness({ name: 'H1', pool, directory, certificate: forum.certificate,
@@ -117,10 +124,9 @@ const observed = { orderedRequests: forum?.requests ?? null, counts: forum ? cou
 const verdict = !failed && isDeepStrictEqual(expected, observed) ? 'pass' : 'fail';
 const files = Object.fromEntries(await Promise.all(['forum.mjs', 'harness.mjs', 'seller-forum.mjs', 'replay-32.mjs']
   .map(async (name) => [name, digest(await readFile(new URL(name, import.meta.url)))])));
-await mkdir('artifacts', { recursive: true });
-await writeFile('artifacts/ticket-32.json', `${JSON.stringify({ ticket: 32, candidate: { revision: identity, dirty },
+const saved = await writeReplayEvidence('artifacts/ticket-32.json', { ticket: 32, candidate: { revision: identity, dirty },
   sdk: { version: sdk.version, integrity: lock.packages['node_modules/tsdm-sdk'].integrity }, fixture: { files, reset },
   cases: [{ id: 'seller-purchase-and-exact-file-received-by-H1', harness: 'H1', input: { purchase: buyInput, delivery: deliverInput },
-    expected, observed, verdict }], verdict }, null, 2)}\n`);
-console.log(`Ticket #32 replay ${verdict}. Evidence written to artifacts/ticket-32.json.`);
-process.exitCode = verdict === 'pass' ? 0 : 1;
+    expected, observed, verdict }], verdict }, [...privateValues, ...seller.privateValues]);
+console.log(`Ticket #32 replay ${saved.verdict}. Evidence written to artifacts/ticket-32.json.`);
+process.exitCode = saved.verdict === 'pass' ? 0 : 1;

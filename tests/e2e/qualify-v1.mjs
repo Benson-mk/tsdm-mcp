@@ -2,6 +2,7 @@ import { spawn, execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { isDeepStrictEqual } from 'node:util';
+import { failedEvidence, privacySafe, writeReplayEvidence } from './replay-evidence.mjs';
 import { replays } from './qualification-cases.mjs';
 
 const output = 'artifacts/v1-qualification.json';
@@ -50,46 +51,40 @@ function run(command, args, timeout = 90_000) {
   });
 }
 
-const blockedKey = /^(?:password|cookie|cookies|set-cookie|authorization|headers|identifier|formhash|base64|destination|privateKey|token|raw)$/i;
-const publicIds = new Set(['fid', 'tid', 'pid', 'ptid', 'page', 'searchid']);
-const publicValues = { mod: ['forumdisplay', 'viewthread', 'redirect', 'forum'], goto: ['findpost'], orderby: ['lastpost'],
-  ascdesc: ['desc'], searchsubmit: ['yes'] };
-function privacySafe(value, ticket) {
-  if (typeof value === 'string') {
-    if (/\b(?:bearer\s+[A-Za-z0-9]|(?:token|password|formhash)=)|(?:^|\s)\/(?:private\/tmp|tmp|Users|home)\//i.test(value)) return false;
-    if (!value.includes('://')) return true;
-    try {
-      const url = new URL(value);
-      return url.origin === 'https://fictional-forum.invalid' && !url.username && !url.password && !url.hash &&
-        ['/forum.php', '/search.php'].includes(url.pathname) && [...url.searchParams].every(([name, value]) =>
-          publicIds.has(name) ? /^[1-9]\d*$/.test(value) : Object.hasOwn(publicValues, name) && publicValues[name].includes(value));
-    } catch { return false; }
-  }
-  if (!value || typeof value !== 'object') return true;
-  return Object.entries(value).every(([key, nested]) => !blockedKey.test(key) &&
-    !(ticket === 25 && ['body', 'preview'].includes(key)) && privacySafe(nested, ticket));
-}
+const isRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+const hasFacts = (value) => isRecord(value) && Object.keys(value).length > 0;
+const fixtureFiles = {
+  18: ['forum.mjs', 'harness.mjs'], 19: ['forum.mjs', 'harness.mjs', 'sign-in-forum.mjs'],
+  21: ['discovery-forum.mjs'], 27: ['seller-forum.mjs'], 29: ['paid-thread-forum.mjs', 'check-in-forum.mjs'],
+  32: ['forum.mjs', 'harness.mjs', 'seller-forum.mjs', 'replay-32.mjs'],
+};
+const replayDependencies = {
+  19: ['replay-evidence.mjs'], 22: ['send-interruption.mjs'], 23: ['send-interruption.mjs'],
+  25: ['replay-evidence.mjs'], 31: ['replay-evidence.mjs'], 32: ['replay-evidence.mjs'],
+};
 
-async function fixtureIdentity(result, revision, fixtureName, script) {
-  if (result?.candidate?.revision !== revision.commit || result.candidate.dirty !== revision.dirty ||
-      result.sdk?.version !== pinned.version || result.sdk?.integrity !== pinned.integrity || !result.fixture) return null;
+async function fixtureIdentity(result, revision, ticket, fixtureName, script) {
+  if (result.candidate?.revision !== revision.commit || result.candidate.dirty !== revision.dirty ||
+      result.sdk?.version !== pinned.version || result.sdk?.integrity !== pinned.integrity || !hasFacts(result.fixture)) return null;
   const { fixture } = result;
   const declared = fixture.files ?? (fixtureName ? { [fixtureName]: fixture.sha256,
     ...(fixture.sharedForumSha256 && { 'forum.mjs': fixture.sharedForumSha256 }),
     ...(fixture.harnessSha256 && { 'harness.mjs': fixture.harnessSha256 }),
     ...(fixture.discoverySha256 && { 'discovery-forum.mjs': fixture.discoverySha256 }),
+    ...(fixture.sellerSha256 && { 'seller-forum.mjs': fixture.sellerSha256 }),
   } : fixture.sha256);
-  if (!declared || typeof declared !== 'object' || Object.keys(declared).length === 0) return null;
+  const required = [...(fixtureName ? [fixtureName] : []), ...(fixtureFiles[ticket] ?? [])];
+  if (!hasFacts(declared) || required.some((name) => !Object.hasOwn(declared, name))) return null;
   const files = {};
   for (const [name, expected] of Object.entries(declared)) {
-    if (!/^[\w-]+\.mjs$/.test(name)) return null;
+    if (!/^[\w-]+\.mjs$/.test(name) || typeof expected !== 'string' || !/^[a-f0-9]{64}$/.test(expected)) return null;
     const actual = await sha(`tests/e2e/${name}`);
     if (actual !== expected) return null;
     files[name] = actual;
   }
-  const dependencies = ['forum.mjs', 'harness.mjs', script];
-  if (script === 'replay-22.mjs' || script === 'replay-23.mjs') dependencies.push('send-interruption.mjs');
-  for (const name of dependencies) files[name] ??= await sha(`tests/e2e/${name}`);
+  for (const name of ['forum.mjs', 'harness.mjs', script, ...(replayDependencies[ticket] ?? [])]) {
+    files[name] ??= await sha(`tests/e2e/${name}`);
+  }
   return { files, reportedState: fixture };
 }
 
@@ -110,13 +105,48 @@ function operations(trace, ...names) {
 
 // Cross-ticket release requirements get assertions independent of the producer's pass flag and expected object.
 function criticalEvidence(ticket, id, observed, input, reset) {
-  const { counts, orderedRequests: trace, caller, harnessResult } = observed;
+  const { counts, orderedRequests: trace, caller, harnessResult, result } = observed;
+  if (id === 'private-canary-is-rejected-before-source-report-write') {
+    return counts.total === 0 && input.injectedFictionalCanary === true && caller?.retained === true &&
+      caller.contained === true && caller.exitedWithFailure === true;
+  }
+  if (ticket === 18 && id.includes('/overlap-')) {
+    const sameAccount = id.endsWith('/overlap-same-account');
+    const [first, second] = operations(trace, 'balance');
+    const firstActor = sameAccount ? 'A' : 'B';
+    return Array.isArray(reset.startupOrder) && reset.startupOrder.length === 2 && id.startsWith(`start-${reset.startupOrder[0]}-first/`) &&
+      counts.balance === 2 && first?.actor === firstActor && second?.actor === 'A' && first.session !== second.session &&
+      result?.heldRequest?.session === first.session && result.heldRequest.actor === firstActor &&
+      result.heldRequest.spendableTsb === first.spendableTsb && result.H1?.data?.amount === first.spendableTsb &&
+      result.H2?.data?.amount === second.spendableTsb && (!sameAccount || (first.spendableTsb === 3 && second.spendableTsb === 4));
+  }
+  if (ticket === 26 && id.startsWith('two-harnesses')) {
+    return harnessResult?.contentionObservedBeforeRelease === true && harnessResult.bFinishedBeforeAReleased === true &&
+      isDeepStrictEqual(operations(trace, 'check-in-submit').map(({ actor, outcome }) => [actor, outcome]), [['A', 'held'], ['B', 'acknowledged']]);
+  }
+  if (ticket === 27 && id.startsWith('daily-claim-then-queued')) {
+    return harnessResult?.contentionObservedBeforeRelease === true && counts.claims === 1 &&
+      isDeepStrictEqual(operations(trace, 'daily-offer').map(({ available }) => available), [true, false]);
+  }
+  if (ticket === 27 && (id.includes('pending-award') || id.startsWith('same-thread-different-award'))) {
+    const data = harnessResult?.data;
+    return counts.claims === 0 && counts.sellerPayments === 0 && data?.threadId === input.threadId &&
+      (input.attachmentId ? data.attachmentId === input.attachmentId : data.path === input.path);
+  }
   if (ticket === 22 && id.startsWith('MCP-killed')) {
     return counts.replySubmissions === 1 && counts.acceptedReplies === 1 && operations(trace, 'reply-submit').length === 1 &&
       harnessResult?.status === 'unknown' && harnessResult?.receiptReceived === false;
   }
   if (ticket === 22 && (id.startsWith('restart-without') || id.startsWith('read-as-A'))) {
     return counts.replySubmissions === 0 && operations(trace, 'reply-submit').length === 0 && counts.asB === 0;
+  }
+  if (ticket === 28 && (id.includes('alias-caps') || id.startsWith('canonical-cap-after'))) {
+    const cap = caller?.data?.effectiveCap;
+    const aliases = observed.state?.aliasCaps;
+    const canonical = id.startsWith('canonical-cap-after');
+    return counts.payments === 0 && caller?.data?.account === input.account && caller.data.uid === reset.aliasHarness?.uid &&
+      (canonical ? aliases?.A === 13 && aliases.Alternate === 13 && cap?.source === 'saved_default' && cap.amount === 13
+        : aliases && aliases.A !== aliases.Alternate && caller.data.status === 'cap_configuration_unavailable');
   }
   if (ticket === 29 && id.startsWith('A-shortfall')) {
     const stopped = caller?.H1Shortfall?.data;
@@ -137,12 +167,12 @@ function criticalEvidence(ticket, id, observed, input, reset) {
   if (ticket === 29 && id.startsWith('queued-A')) {
     const first = caller?.H1?.data;
     const other = caller?.H2Other?.data;
-    return counts.payments === 1 && first?.effectiveCap?.source === 'one_time' && first.effectiveCap.amount === 12 &&
+    return caller?.contentionObservedBeforeRelease === true && counts.payments === 1 && first?.effectiveCap?.source === 'one_time' && first.effectiveCap.amount === 12 &&
       caller.H2Queued?.data?.status === 'already_accessible' && other && other.threadId !== first.threadId &&
       other.effectiveCap?.source === 'saved_default' && other.effectiveCap.amount === 10;
   }
   if (ticket === 29 && id.startsWith('A-purchase')) {
-    return caller?.bFinishedBeforeRelease === true && isDeepStrictEqual(
+    return caller?.contentionObservedBeforeRelease === true && caller.bFinishedBeforeRelease === true && isDeepStrictEqual(
       operations(trace, 'payment', 'check-in-submit').map(({ operation, actor }) => [operation, actor]),
       [['payment', 'A'], ['check-in-submit', 'B'], ['check-in-submit', 'A']]);
   }
@@ -150,8 +180,25 @@ function criticalEvidence(ticket, id, observed, input, reset) {
     return counts.payments === 1 && caller?.H1Restart?.payments === 0 && caller.H1Original?.data?.paymentAcknowledgement === 'unknown' &&
       caller.H1Original?.data?.actualDebitTsb === null;
   }
+  if (ticket === 29 && id.startsWith('wire-acknowledgement')) {
+    const paid = operations(trace, 'payment');
+    const readbacks = trace.slice(trace.indexOf(paid[0]) + 1);
+    return paid.length === 1 && paid[0].outcome === 'acknowledged-with-readback-loss' && readbacks.length === 2 &&
+      readbacks.every(({ operation, postId }) => operation === 'paid-thread' && postId === paid[0].postId) && readbacks[0].responseLost === true &&
+      readbacks[1].access === true && caller?.data?.paymentAcknowledgement === 'unknown' && caller.data.verifiedAccess === true &&
+      caller.data.actualDebitTsb === null;
+  }
+  if (ticket === 30 && id === 'unacceptable-currency-stops') {
+    const [offer] = operations(trace, 'seller-offer');
+    return offer?.price === 8 && offer.nativeCredit === '威望' && counts.payments === 0 &&
+      caller?.data?.terms === 'unestablished' && caller.data.quote === null;
+  }
+  if (ticket === 30 && id === 'different-attachment-does-not-inherit-pending-purchase-access') {
+    return counts.payments === 0 && caller?.data?.status === 'unknown' && caller.data.attachmentId === input.attachmentId &&
+      operations(trace, 'seller-offer').some(({ aid }) => aid === input.attachmentId);
+  }
   if (ticket === 30 && id.startsWith('competing-harnesses')) {
-    return counts.payments === 1 && caller?.H1?.data?.acknowledgement === 'acknowledged' && caller.H2?.data?.status === 'already_accessible';
+    return caller?.contentionObservedBeforeRelease === true && counts.payments === 1 && caller?.H1?.data?.acknowledgement === 'acknowledged' && caller.H2?.data?.status === 'already_accessible';
   }
   if (ticket === 31) {
     return counts.chargeRequests === 0 && counts.externalFetches === 0 && counts.forwardedCredentials === 0 &&
@@ -175,10 +222,11 @@ function verifyCase(ticket, selector, entry, reset) {
   const trace = observed?.orderedRequests;
   const counts = observed?.counts;
   const actual = observed?.harnessResult ?? observed?.caller ?? observed?.result ?? observed?.connected;
-  return reset && input && expected && Array.isArray(trace) && counts && counts.total === trace.length &&
+  return hasFacts(reset) && isRecord(input) && hasFacts(expected) && hasFacts(observed) && Array.isArray(trace) && hasFacts(counts) && counts.total === trace.length &&
     counts.unexpected === 0 && Object.values(counts).every((count) => Number.isSafeInteger(count) && count >= 0) &&
-    trace.every(({ actor, operation, method }) => typeof actor === 'string' && typeof operation === 'string' && ['GET', 'POST'].includes(method)) &&
-    actual !== undefined && actual !== null && criticalEvidence(ticket, selector, observed, input, reset) &&
+    trace.every((request) => hasFacts(request) && typeof request.actor === 'string' && request.actor.length > 0 &&
+      typeof request.operation === 'string' && request.operation.length > 0 && ['GET', 'POST'].includes(request.method)) &&
+    (actual === true || hasFacts(actual)) && criticalEvidence(ticket, selector, observed, input, reset) &&
     entry.verdict === 'pass' && isDeepStrictEqual(expected, observed);
 }
 
@@ -189,32 +237,44 @@ async function runReplay([ticket, fixtureName, , selectors], journey) {
   const child = await run(process.execPath, [`tests/e2e/${script}`]);
   let result;
   try { result = await json(path); } catch { /* A failed or skipped replay can leave no readable artifact. */ }
-  if (!result) {
-    await rm(path, { force: true });
-    journey.failure = 'missing_evidence';
+  if (!isRecord(result)) {
+    journey.failure = 'missing_or_invalid_evidence';
+    await writeReplayEvidence(path, failedEvidence(ticket, journey.failure));
     return;
   }
   const summary = `Ticket #${ticket} replay ${result.verdict}. Evidence written to ${path}.\n`;
   const needsPrivateComparison = ticket === 25 || ticket === 31;
-  if (!child.quiet || child.stdout !== summary || !privacySafe(result, ticket) || result?.failureOutputSafe === false ||
+  const safe = privacySafe(result, ticket);
+  const scenarios = result.scenarios;
+  if (!safe || !child.quiet || child.stdout !== summary || result.failureOutputSafe === false ||
       result.privacyVerified === false || result.unsafeCallerResult || result.unsafeReceipt ||
       (needsPrivateComparison && (result.privacyVerified !== true || result.failureOutputSafe !== true)) ||
-      result?.scenarios?.some(({ privacyVerified }) => privacyVerified === false)) {
-    await rm(path, { force: true });
+      (Array.isArray(scenarios) && scenarios.some((scenario) => scenario?.privacyVerified === false))) {
     journey.failure = 'privacy_or_output_check_failed';
+    if (!safe) await writeReplayEvidence(path, failedEvidence(ticket));
     return;
   }
   if (result.ticket !== ticket) {
     journey.failure = 'wrong_replay_identity';
     return;
   }
-  const fixture = await fixtureIdentity(result, report.candidate, fixtureName, script);
+  const fixture = await fixtureIdentity(result, report.candidate, ticket, fixtureName, script);
   if (!fixture) {
     journey.failure = 'candidate_sdk_or_fixture_identity_mismatch';
     return;
   }
   journey.fixture = fixture;
   if (child.code !== 0 || result.verdict !== 'pass') journey.failure = 'replay_failed';
+  const sections = scenarios === undefined ? [result] : scenarios;
+  if (!Array.isArray(sections) || sections.length === 0 ||
+      sections.some((section) => !hasFacts(section) || !Array.isArray(section.cases) || section.cases.length === 0) ||
+      (scenarios !== undefined && (result.cases !== undefined || sections.some(({ id, reset }) => typeof id !== 'string' || !hasFacts(reset))))) {
+    journey.failure = 'invalid_replay_structure';
+    return;
+  }
+  if (new Set(selectors).size !== selectors.length || sections.flatMap(({ cases }) => cases).length !== selectors.length) {
+    journey.failure = 'case_inventory_mismatch';
+  }
   for (const [i, selector] of selectors.entries()) {
     const item = journey.cases[i];
     const { matches, reset, scenario } = select(result, selector);
@@ -223,12 +283,13 @@ async function runReplay([ticket, fixtureName, , selectors], journey) {
       continue;
     }
     const { entry, order } = matches[0];
+    if (Array.isArray(entry.failures) && entry.failures.length > 0) item.failure = 'replay_reported_case_failure';
     item.replayOrder = { scenario, index: order };
     const { id, verdict, ...evidence } = entry;
     item.fixtureReset = entry.reset ?? reset ?? null;
     item.evidence = { ...evidence, faultPoint: evidence.faultPoint ?? evidence.input?.faultPoint ?? null };
     item.verdict = ['skip', 'skipped', 'not_run'].includes(verdict) ? 'skipped'
-      : verifyCase(ticket, selector, entry, item.fixtureReset) ? 'pass' : 'fail';
+      : !item.failure && verifyCase(ticket, selector, entry, item.fixtureReset) ? 'pass' : 'fail';
   }
 }
 

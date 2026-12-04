@@ -24,6 +24,7 @@ export function createPaidThreadFixture() {
   const plans = new Map();
   const offers = new Map();
   let secondOfferPrice;
+  const interruptReadback = new Set();
   let changedPrice;
   let threadReadsUntilChange;
   let structuredHistory = false;
@@ -61,7 +62,12 @@ export function createPaidThreadFixture() {
     const access = Boolean(item.accessible?.includes(actor) || payments.some((entry) => entry.threadId === threadId && entry.actor === actor));
     if (query.get('mod') === 'viewthread') {
       if (threadReadsUntilChange > 0) threadReadsUntilChange--;
-      record('paid-thread', { threadId, postId, price, access });
+      const responseLost = interruptReadback.delete(actor);
+      record('paid-thread', { threadId, postId, price, access, ...(responseLost && { responseLost }) });
+      if (responseLost) {
+        response.destroy();
+        return true;
+      }
       answer({ ok: 1, uid, type: 'thread', schema: 15, thread: { tid: threadId, fid: 7, subject: `Fixture ${threadId}`,
         price, pay: { price, need_pay: Number(!access), payers: Number(Boolean(item.prior)) + payments.filter((entry) => entry.threadId === threadId).length } },
       posts: [{ pid: postId, first: 1, position: 1, ...(access ? { message: 'Accessible opening post' } : { message_reason: 'pay' }) }] });
@@ -105,6 +111,7 @@ export function createPaidThreadFixture() {
       }
       wallets[actor] -= price;
       payments.push({ actor, threadId, postId, debitTsb: price });
+      if (outcome === 'acknowledged-with-readback-loss') interruptReadback.add(actor);
       if (outcome === 'dropped') response.destroy();
       else answer({ ok: 1, uid, type: 'result', schema: 13, kind: 'handle', login: 0, handlekey: 'pay',
         message_key: 'thread_pay_succeed', url: `${url.origin}/forum.php?mod=viewthread&tid=${threadId}` });

@@ -3,10 +3,9 @@ import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { setTimeout } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 import { startForum } from './forum.mjs';
-import { observeToolResult, startHarness, writePrivateJson } from './harness.mjs';
+import { observeCreditContention, observeToolResult, startHarness, writePrivateJson } from './harness.mjs';
 import { createSellerFixture, offers, threadId } from './seller-forum.mjs';
 
 const reportPath = 'artifacts/ticket-30.json';
@@ -35,7 +34,7 @@ const req = (operation, actor, session = null, facts = {}) => ({ operation, acto
 const status = (actor, session = null) => req('status', actor, session, { identity: actor });
 const auth = (session) => [status('guest'), req('login-form', 'guest'), req('login-submit', 'A', session), status('A', session)];
 const view = (session, unlocked) => req('seller-thread', 'A', session, { threadId, unlocked });
-const offered = (session, aid, price = offers[aid].price) => req('seller-offer', 'A', session, { threadId, aid, price });
+const offered = (session, aid, price = offers[aid].price) => req('seller-offer', 'A', session, { threadId, aid, price, ...(offers[aid].credit && { nativeCredit: offers[aid].credit }) });
 const wallet = (session, tsb) => [status('A', session), req('seller-wallet', 'A', session, { tsb })];
 const pay = (session, aid, outcome = 'acknowledged') => req('seller-payment', 'A', session, { threadId, aid, exactForm: true, outcome });
 const counts = (trace) => ({ total: trace.length, payments: trace.filter(({ operation }) => operation === 'seller-payment').length,
@@ -56,9 +55,9 @@ async function close(name) {
   if (client.stderrBytes()) (report.unexpectedStderr ??= []).push(name);
   clients.delete(name);
 }
-async function call(name, tool, args, expected, isError = false) {
+async function call(name, tool, args, expected, isError = false, options) {
   try {
-    const raw = await clients.get(name).call(tool, args);
+    const raw = await clients.get(name).call(tool, args, options);
     if ([...privateValues, ...fixture.privateValues].some((value) => JSON.stringify(raw).includes(value))) report.unsafeReceipt = true;
     return observeToolResult(raw, expected, isError);
   } catch { return { outcome: 'harness-call-failed' }; }
@@ -96,7 +95,7 @@ try {
       () => call('H1', buy, input(aid, amount), expected, true), after, faultPoint);
   }
   for (const [id, aid] of [['unacceptable-currency-stops', '515'], ['missing-terms-stop', '517']]) {
-    await stopped(id, aid, 'terms_unavailable', { quote: null, effectiveCap: cap(10) },
+    await stopped(id, aid, 'terms_unavailable', { quote: null, effectiveCap: cap(10), terms: 'unestablished' },
       [a1, view(s1, initial), offered(s1, aid)]);
   }
   fixture.changeAtPreflight('513', 10);
@@ -118,7 +117,7 @@ try {
   await check('competing-harnesses-pay-once-after-equal-cap', 'H1 and H2', { H1: firstInput, H2: secondInput }, [
     a1, view(s1, initial), offered(s1, '511'), ...wallet(s1, 30), view(s1, initial), offered(s1, '511'), pay(s1, '511'),
     view(s1, unlocked), ...auth(s2), view(s2, unlocked),
-  ], { H1: receipt(first), H2: receipt(second), secondStillPendingAtHold: true }, async () => {
+  ], { H1: receipt(first), H2: receipt(second), contentionObservedBeforeRelease: true }, async () => {
     const hold = fixture.holdPayment('511');
     const firstCall = call('H1', buy, firstInput, first);
     let secondCall;
@@ -126,11 +125,11 @@ try {
       const entered = await Promise.race([hold.entered.then(() => true), firstCall.then(() => false)]);
       if (!entered) return { outcome: 'first-payment-not-observed' };
       const countAtHold = forum.requests.length;
-      secondCall = call('H2', buy, secondInput, second);
-      const pending = await Promise.race([secondCall.then(() => false), setTimeout(100, true)]);
-      const secondStillPendingAtHold = pending && forum.requests.length === countAtHold;
+      const contention = observeCreditContention();
+      secondCall = call('H2', buy, secondInput, second, false, contention.options);
+      const contentionObservedBeforeRelease = await contention.before(secondCall) && forum.requests.length === countAtHold;
       hold.release();
-      return { H1: await firstCall, H2: await secondCall, secondStillPendingAtHold };
+      return { H1: await firstCall, H2: await secondCall, contentionObservedBeforeRelease };
     } finally { hold.release(); await firstCall; await secondCall; }
   }, paid, 'hold the first payment before unlock while the second harness requests the same attachment');
 
@@ -157,13 +156,31 @@ try {
   await check('insufficient-spendable-tsb-stops', 'H1-restart', input('512', 12), [status('A', 'session-3'), view('session-3', afterLost),
     offered('session-3', '512'), ...wallet('session-3', 10)], receipt(shortfall, true),
   () => call('H1-restart', buy, input('512', 12), shortfall, true));
+  fixture.losePaymentResponse('516', { interruptReadback: true });
+  const pending = result('516', 'purchase_unknown', { quote: quote(10), effectiveCap: cap(10), spendableTsb: 10,
+    acknowledgement: 'ambiguous', access: 'not-verified', debit: 'unverified' });
+  const finalAccess = ['511', '514', '516', '518'];
+  const finalState = { ...fixture.snapshot(), wallets: { A: 0, B: 80 }, access: { A: finalAccess, B: [] },
+    payments: [...lostState.payments, { actor: 'A', threadId, aid: '516', price: 10 }] };
+  const a3 = status('A', 'session-3');
+  await check('lost-response-and-readback-leave-exact-purchase-pending', 'H1-restart', input('516'), [
+    a3, view('session-3', afterLost), offered('session-3', '516'), ...wallet('session-3', 10), view('session-3', afterLost),
+    offered('session-3', '516'), pay('session-3', '516', 'response-lost'), { ...view('session-3', finalAccess), responseLost: true },
+  ], receipt(pending, true), () => call('H1-restart', buy, input('516'), pending, true), finalState);
+  const wrongTarget = result('513', 'unknown', { pendingEffect: 'seller-attachment' });
+  await check('different-attachment-does-not-inherit-pending-purchase-access', 'H2', input('513'), [
+    status('A', s2), view(s2, finalAccess), offered(s2, '513', 10),
+  ], receipt(wrongTarget, true), () => call('H2', buy, input('513'), wrongTarget, true));
+  const exact = result('516', 'access_verified', { access: 'verified', acknowledgement: 'unknown', debit: 'unverified' });
+  await check('exact-pending-purchase-access-reconciles-without-paying', 'H2', input('516'), [status('A', s2), view(s2, finalAccess)],
+    receipt(exact), () => call('H2', buy, input('516'), exact));
 } catch { report.setupFailure = 'fictional replay failed outside a tool call'; }
 finally {
   for (const [name] of clients) await close(name);
   await forum?.close();
   await rm(directory, { recursive: true, force: true });
 }
-report.verdict = report.cases.length === 10 && !report.setupFailure && !report.unexpectedStderr && !report.unsafeReceipt &&
+report.verdict = report.cases.length === 13 && !report.setupFailure && !report.unexpectedStderr && !report.unsafeReceipt &&
   report.cases.every(({ verdict }) => verdict === 'pass') ? 'pass' : 'fail';
 await mkdir('artifacts', { recursive: true });
 await writeFile(reportPath, `${JSON.stringify(report, null, 2)}\n`);

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { startForum } from './forum.mjs';
-import { observeToolResult, startHarness, writePrivateJson } from './harness.mjs';
+import { observeCreditContention, observeToolResult, startHarness, writePrivateJson } from './harness.mjs';
 import { createCheckInFixture } from './check-in-forum.mjs';
 
 const reportPath = 'artifacts/ticket-26.json';
@@ -45,7 +45,7 @@ async function launch(name) {
   harnesses.set(name, harness);
   return harness;
 }
-const send = (harness, account, expected, isError) => harness.call('check_in_daily', { account }).then((value) => observeToolResult(value, expected, isError));
+const send = (harness, account, expected, isError, options) => harness.call('check_in_daily', { account }, options).then((value) => observeToolResult(value, expected, isError));
 const inspect = (harness, account, expected) => harness.call('read_daily_attendance', { account }).then((value) => observeToolResult(value, expected));
 async function check(id, harness, input, trace, callerResult, operate, faultPoint = null) {
   const start = forum.requests.length;
@@ -66,18 +66,20 @@ try {
   const newly = data('checked-in', 'A', { attendance: attendance(true) });
   const prior = data('already-checked', 'A', { attendance: attendance(true) });
   const newlyB = data('checked-in', 'B', { attendance: attendance(true) });
-  const concurrent = { H1: result(newly), H2: result(prior), B: result(newlyB), bFinishedBeforeAReleased: true };
+  const concurrent = { H1: result(newly), H2: result(prior), B: result(newlyB), contentionObservedBeforeRelease: true, bFinishedBeforeAReleased: true };
   await check('two-harnesses-serialize-A-and-allow-B-to-finish', ['H1', 'H2'], { account: 'A', independentAccount: 'B' },
     [...login('A'), read('A', false), post('A', 'held'), ...login('B'), read('B', false), post('B'), read('B', true),
       read('A', true), ...login('A'), read('A', true)], concurrent, async () => {
       const gate = fixture.plan('A', 'held');
       const a1 = send(h1, 'A', newly);
       if (!await checkpoint(gate, a1)) return { outcome: 'no-held-check-in' };
-      const a2 = send(h2, 'A', prior);
+      const contention = observeCreditContention();
+      const a2 = send(h2, 'A', prior, false, contention.options);
+      const contentionObservedBeforeRelease = await contention.before(a2);
       const b = send(h1, 'B', newlyB);
       const first = await Promise.race([b.then(() => 'B'), a2.then(() => 'H2')]);
       gate.release();
-      return { H1: await a1, H2: await a2, B: await b, bFinishedBeforeAReleased: first === 'B' };
+      return { H1: await a1, H2: await a2, B: await b, contentionObservedBeforeRelease, bFinishedBeforeAReleased: first === 'B' };
     }, 'hold the first account A POST at the forum before recording attendance');
 
   day = fixture.nextDay();

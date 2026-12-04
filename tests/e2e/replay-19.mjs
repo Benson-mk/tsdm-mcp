@@ -1,6 +1,7 @@
+import { containsPrivateValue, writeReplayEvidence } from './replay-evidence.mjs';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rename, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
@@ -9,6 +10,7 @@ import { balances } from './forum.mjs';
 import { observeToolResult, startHarness, writePrivateJson } from './harness.mjs';
 import { startSignInForum } from './sign-in-forum.mjs';
 
+const secrets = [];
 const reportPath = 'artifacts/ticket-19.json';
 const approvals = { H1: ['A', 'B'], H2: ['A'], H3: [] };
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
@@ -105,7 +107,7 @@ async function scenario(id, activeHarnesses, run) {
       try {
         const receipt = await clients.get(harness).call(tool, args);
         const raw = JSON.stringify(receipt);
-        if ([...privateValues, ...forum.privateValues].some((value) => raw.includes(value)) ||
+        if (containsPrivateValue(raw, [...privateValues, ...forum.privateValues]) ||
             Object.keys(receipt).some((key) => !['isError', 'structuredContent', 'content'].includes(key))) {
           receiptIsSafe.value = false;
           return { outcome: 'unsafe-tool-result' };
@@ -132,7 +134,7 @@ async function scenario(id, activeHarnesses, run) {
 
     const emptyMailbox = async (name) => (await readdir(privateDirs.get(name))).length === 0;
     await run({ forum, launch, check, call, inspectHandoff, emptyMailbox });
-    entry.privacyVerified = receiptIsSafe.value && ![...privateValues, ...forum.privateValues].some((value) => JSON.stringify(entry).includes(value));
+    entry.privacyVerified = receiptIsSafe.value && !containsPrivateValue(JSON.stringify(entry), [...privateValues, ...forum.privateValues]);
   } catch {
     entry.setupFailure = 'fixture or replay setup failed';
   } finally {
@@ -141,6 +143,8 @@ async function scenario(id, activeHarnesses, run) {
       if (client.stderrBytes()) (entry.unexpectedStderr ??= []).push(name);
     }
     await forum?.close();
+    if (forum) secrets.push(forum.origin, directory, ...forum.privateValues,
+      ...Object.values(forum.accounts).flatMap(({ identifier, password }) => [identifier, password]));
     await rm(directory, { recursive: true, force: true });
   }
   entry.verdict = entry.privacyVerified && !entry.setupFailure && !entry.unexpectedStderr && entry.cases.length > 0 &&
@@ -182,7 +186,7 @@ await scenario('identity-faults-and-cooldown', ['H1'], async ({ forum, launch, c
     await check(`identity-${fault}-stops-before-dispatch`, { harness: 'H1', ...account, faultPoint: 'identity status request' },
       trace, data(expected, true), () => call('H1', balanceTool, account, expected, true));
     if (isLimited) {
-      await check('cooldown-blocks-deliberate-ordinary-recovery', { harness: 'H1', ...useOrdinary }, [], data(limited, true),
+      await check(`cooldown-after-${fault}-blocks-deliberate-ordinary-recovery`, { harness: 'H1', ...useOrdinary }, [], data(limited, true),
         () => call('H1', recoveryTool, useOrdinary, limited, true));
       await setTimeout(1150);
     }
@@ -260,9 +264,9 @@ await scenario('requester-private-browser-recovery', ['H1', 'H2', 'H3'], async (
       }));
   }
 
-  async function signInPrivately(harness, actor, session) {
+  async function signInPrivately(id, harness, actor, session) {
     let browserExport;
-    await check('member-completes-browser-sign-in', { harness, browserMember: actor }, browserTrace(actor, session),
+    await check(id, { harness, browserMember: actor }, browserTrace(actor, session),
       { browserReceivedSession: true }, async () => {
         const { handoff } = await inspectHandoff(harness, 'interactive_verification');
         browserExport = await forum.completeBrowserSignIn(handoff.loginUrl, actor);
@@ -278,7 +282,7 @@ await scenario('requester-private-browser-recovery', ['H1', 'H2', 'H3'], async (
   }
 
   await challenge('H1');
-  const wrongExport = await signInPrivately('H1', 'B', 'session-2');
+  const wrongExport = await signInPrivately('member-completes-browser-sign-in-as-B', 'H1', 'B', 'session-2');
   await check('browser-completion-alone-does-not-resume', { harness: 'H1', ...useBrowser, cookieExported: false }, [], data(browser, true),
     () => call('H1', recoveryTool, useBrowser, browser, true));
   const foreign = { cookies: wrongExport.cookies.map((cookie) => ({ ...cookie, domain: 'unrelated.test' })) };
@@ -291,13 +295,13 @@ await scenario('requester-private-browser-recovery', ['H1', 'H2', 'H3'], async (
     data(wrong, true), () => call('H1', recoveryTool, useBrowser, wrong, true));
   await check('wrong-export-does-not-enable-new-work', { harness: 'H1', ...account }, [], data(beforeWork(browser), true),
     () => call('H1', balanceTool, account, beforeWork(browser), true));
-  const stale = await signInPrivately('H1', 'A', 'session-3');
+  const stale = await signInPrivately('member-completes-browser-sign-in-before-expiry', 'H1', 'A', 'session-3');
   if (!forum.expireSession('session-3')) throw new Error('Fixture browser session was not established.');
   await placeExport('H1', stale);
   const expired = { ...browser, status: 'identity_unverified' };
   await check('expired-browser-jar-is-verified-as-guest', { harness: 'H1', ...useBrowser }, [status()], data(expired, true),
     () => call('H1', recoveryTool, useBrowser, expired, true));
-  const correct = await signInPrivately('H1', 'A', 'session-4');
+  const correct = await signInPrivately('member-completes-browser-sign-in-as-A', 'H1', 'A', 'session-4');
   const flag = { ...correct.cookies[0], name: 'fixture-flag', value: '' };
   await placeExport('H1', { cookies: [...correct.cookies, flag] });
   await check('actual-browser-jar-must-verify-before-adoption', { harness: 'H1', ...useBrowser }, [status('A', 'session-4')],
@@ -311,7 +315,7 @@ await scenario('requester-private-browser-recovery', ['H1', 'H2', 'H3'], async (
   await challenge('H2', 'H1');
   await check('H1-continues-on-its-original-session', { harness: 'H1', ...account, H2RequiresAttention: true }, readTrace('session-4'),
     data(wallet), () => call('H1', balanceTool, account, wallet));
-  const second = await signInPrivately('H2', 'A', 'session-5');
+  const second = await signInPrivately('member-completes-browser-sign-in-as-A', 'H2', 'A', 'session-5');
   await placeExport('H2', second);
   await check('H2-verifies-its-own-import', { harness: 'H2', ...useBrowser }, [status('A', 'session-5')],
     data(verified), () => call('H2', recoveryTool, useBrowser, verified));
@@ -326,7 +330,6 @@ await scenario('requester-private-browser-recovery', ['H1', 'H2', 'H3'], async (
 });
 
 report.verdict = report.scenarios.every(({ verdict }) => verdict === 'pass') ? 'pass' : 'fail';
-await mkdir('artifacts', { recursive: true });
-await writeFile(reportPath, `${JSON.stringify(report, null, 2)}\n`);
-console.log(`Ticket #19 replay ${report.verdict}. Evidence written to ${reportPath}.`);
-process.exitCode = report.verdict === 'pass' ? 0 : 1;
+const saved = await writeReplayEvidence(reportPath, report, secrets);
+console.log(`Ticket #19 replay ${saved.verdict}. Evidence written to ${reportPath}.`);
+process.exitCode = saved.verdict === 'pass' ? 0 : 1;

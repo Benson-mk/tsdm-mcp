@@ -98,7 +98,7 @@ try {
   const partialReceipt = await runCase('rate-limited-continuation-preserves-rows-and-bound', scanInput, [
     activeA, startA(1000, '703', '702'), request('notify', 'A', 'session-1', { before: '1100_702', outcome: 'rate-limited' }),
   ], initial, initial, toolResult(partial), () => call(scan, scanInput, partial), 'page two returns HTTP 429');
-  const cooling = { status: 'rate_limited', account: 'A', retryAfterSeconds: 1 };
+  const cooling = { status: 'rate_limited', account: 'A', retryAfterSeconds: 1, dispatch: 'not_dispatched' };
   await runCase('cooldown-blocks-immediate-acknowledgement', deliberate, [], initial, initial, toolResult(cooling, true),
     () => call(mark, deliberate, cooling, true), 'same account is still under Retry-After');
 

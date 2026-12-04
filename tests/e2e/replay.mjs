@@ -67,7 +67,7 @@ try {
     }
     const orderedRequests = forum.requests.slice(start);
     const connected = harnesses.has(name);
-    report.cases.push({ id: 'stdio-startup', harness: name, input: { approvedAccounts: report.fixture.reset.approvals[name] },
+    report.cases.push({ id: `stdio-startup-${name}`, harness: name, input: { approvedAccounts: report.fixture.reset.approvals[name] },
       faultPoint: null,
       expected: { connected: true, orderedRequests: [], counts: counts([]) },
       observed: { connected, orderedRequests, counts: counts(orderedRequests) },
@@ -98,15 +98,24 @@ try {
     request('status', 'A', 'A'), request('status', 'A', 'A'), request('balance', 'A'),
   ], data(balance), read('H1', { account: 'A' }, balance));
   forum.setIdentityFault('unverified');
-  const unverified = { status: 'identity_unverified', account: 'A' };
+  const unverified = { status: 'identity_unverified', account: 'A', dispatch: 'not_dispatched' };
   await runCase('unverified-identity-stops', 'H1', { account: 'A' }, [
     request('status', 'A', 'unverified'), request('native-identity', 'A', 'unverified'),
   ], data(unverified, true), read('H1', { account: 'A' }, unverified, true), 'first identity read and native fallback');
   forum.setIdentityFault('B');
-  const wrong = { status: 'wrong_account', account: 'A' };
+  const wrong = { status: 'wrong_account', account: 'A', nextStep: 'check_private_sign_in_setup',
+    guidance: 'Configure TSDM_SIGN_IN_DIR as an absolute owner-only directory and restart this harness. Run recover_sign_in explicitly before starting new work.',
+    dispatch: 'not_dispatched' };
   await runCase('wrong-uid-stops', 'H1', { account: 'A' }, [request('status', 'A', 'B')],
     data(wrong, true), read('H1', { account: 'A' }, wrong, true), 'first identity response reports B');
   forum.setIdentityFault(null);
+  await runCase('wrong-uid-attention-stops-new-work-until-recovery', 'H1', { account: 'A' }, [],
+    data(wrong, true), read('H1', { account: 'A' }, wrong, true));
+  const ordinary = { account: 'A', method: 'ordinary' };
+  const verified = { status: 'verified', account: 'A', uid: '101' };
+  await runCase('deliberate-ordinary-recovery-after-wrong-uid', 'H1', ordinary, [
+    request('status', 'guest', 'guest'), request('login-form', 'guest'), request('login-submit', 'A'), request('status', 'A', 'A'),
+  ], data(verified), call('H1', 'recover_sign_in', ordinary, verified));
   const missing = { status: 'account_required' };
   await runCase('selection-required', 'H1', {}, [], data(missing, true), read('H1', {}, missing, true));
   const unapproved = { status: 'account_not_approved' };

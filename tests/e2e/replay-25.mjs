@@ -1,6 +1,7 @@
+import { containsPrivateValue, failedEvidence, injectReportCanary, probePrivateReport, writeReplayEvidence } from './replay-evidence.mjs';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
@@ -9,7 +10,9 @@ import { startForum } from './forum.mjs';
 import { observeToolResult, startHarness, writePrivateJson } from './harness.mjs';
 import { createMessageFixture } from './messages-forum.mjs';
 
-const reportPath = 'artifacts/ticket-25.json';
+const faultMode = process.argv.includes('--privacy-fault');
+const faultPath = 'artifacts/ticket-25-privacy-fault.json';
+const reportPath = faultMode ? faultPath : 'artifacts/ticket-25.json';
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
 const hash = async (file) => createHash('sha256').update(await readFile(new URL(file, import.meta.url))).digest('hex');
 const sdk = JSON.parse(await readFile('node_modules/tsdm-sdk/package.json', 'utf8'));
@@ -18,6 +21,7 @@ const lock = JSON.parse(await readFile('package-lock.json', 'utf8'));
 const childMode = process.argv.includes('--capture-child');
 if (!childMode) {
   const privacyMarker = `Fictional PM ${createHash('sha256').update(crypto.randomUUID()).digest('hex')}`;
+  await rm(reportPath, { force: true });
   const child = spawnSync(process.execPath, [fileURLToPath(import.meta.url), '--capture-child'], {
     encoding: 'utf8', env: { ...process.env, TSDM_TEST_PRIVATE_MARKER: privacyMarker },
   });
@@ -26,13 +30,14 @@ if (!childMode) {
   const expectedSummary = `Ticket #25 replay ${report?.verdict}. Evidence written to ${reportPath}.\n`;
   const failureOutputSafe = !child.stdout?.includes(privacyMarker) && !child.stderr?.includes(privacyMarker) &&
     child.stdout === expectedSummary && child.stderr === '';
-  if (report) {
-    report.failureOutputSafe = failureOutputSafe;
-    if (!failureOutputSafe || child.status !== 0) report.verdict = 'fail';
-    await writeFile(reportPath, `${JSON.stringify(report, null, 2)}\n`);
-  }
-  console.log(`Ticket #25 replay ${report?.verdict ?? 'fail'}. Evidence written to ${reportPath}.`);
-  process.exit(report?.verdict === 'pass' ? 0 : 1);
+  const probe = await probePrivateReport(fileURLToPath(import.meta.url), faultPath, 25);
+  report ??= failedEvidence(25, 'missing_or_invalid_child_evidence');
+  report.cases?.push(probe);
+  report.failureOutputSafe = failureOutputSafe;
+  if (!failureOutputSafe || child.status !== 0 || probe.verdict !== 'pass') report.verdict = 'fail';
+  const saved = await writeReplayEvidence(reportPath, report);
+  console.log(`Ticket #25 replay ${saved.verdict}. Evidence written to ${reportPath}.`);
+  process.exit(saved.verdict === 'pass' ? 0 : 1);
 }
 const fixture = createMessageFixture(process.env.TSDM_TEST_PRIVATE_MARKER);
 const report = { ticket: 25, candidate: { revision: git('rev-parse', 'HEAD'), dirty: Boolean(git('status', '--porcelain')) },
@@ -72,6 +77,7 @@ let forum;
 let harness;
 let pool;
 let initialFiles;
+const privateValues = [directory];
 const launch = async (name) => { harness = await startHarness({ name, pool, directory, certificate: forum.certificate, approvals: ['A', 'B'] }); };
 const close = async () => {
   if (!harness) return;
@@ -100,6 +106,7 @@ async function check(id, input, trace, before, after, caller, run, faultPoint = 
 
 try {
   forum = await startForum(directory, { handleRoute: fixture.handleRoute, traceSessions: true });
+  privateValues.push(forum.origin, ...Object.values(forum.accounts).flatMap(({ identifier, password }) => [identifier, password]));
   pool = await writePrivateJson(join(directory, 'accounts.json'), { origin: forum.origin, accounts: forum.accounts });
   initialFiles = (await readdir(directory)).sort();
   await launch('H1');
@@ -168,10 +175,12 @@ try {
   report.fixture.expectedConfigFilesOnly = Boolean(expectedFiles && isDeepStrictEqual((await readdir(directory)).sort(), expectedFiles));
   await rm(directory, { recursive: true, force: true });
 }
-report.privacyVerified = !fixture.privateValues.some((secret) => JSON.stringify(report).includes(secret));
+if (faultMode) injectReportCanary(report, fixture.privateValues);
+const secrets = [...privateValues, ...fixture.privateValues];
+report.privacyVerified = !containsPrivateValue(JSON.stringify(report), secrets);
 report.verdict = report.cases.length === 11 && !report.setupFailure && !report.unexpectedStderr && report.privacyVerified &&
   report.fixture.expectedConfigFilesOnly && report.cases.every(({ verdict }) => verdict === 'pass') ? 'pass' : 'fail';
 await mkdir('artifacts', { recursive: true });
-await writeFile(reportPath, `${JSON.stringify(report, null, 2)}\n`);
-console.log(`Ticket #25 replay ${report.verdict}. Evidence written to ${reportPath}.`);
-process.exitCode = report.verdict === 'pass' ? 0 : 1;
+const saved = await writeReplayEvidence(reportPath, report, secrets);
+console.log(`Ticket #25 replay ${saved.verdict}. Evidence written to ${reportPath}.`);
+process.exitCode = saved.verdict === 'pass' ? 0 : 1;

@@ -40,7 +40,7 @@ export async function startHarness({ name, pool, approvals, certificate, directo
     pid: transport.pid,
     exited: exited.promise,
     listTools: () => client.listTools({}, { timeout: 10_000 }),
-    call: (name, args) => client.callTool({ name, arguments: args }, undefined, { timeout: 30_000 }),
+    call: (name, args, options) => client.callTool({ name, arguments: args }, undefined, { timeout: 30_000, ...options }),
     stderrBytes: () => stderrBytes,
     close: () => transport.close(),
   };
@@ -55,4 +55,15 @@ export function observeToolResult(result, expected, isError = false) {
     return { outcome: 'unexpected-tool-result' };
   }
   return { outcome: 'tool-result', isError, data: result.structuredContent };
+}
+
+// Resolve only on a notification for this request, not on elapsed time.
+export function observeCreditContention() {
+  const busy = Promise.withResolvers();
+  return {
+    options: { timeout: 5_000, onprogress: ({ progress, message }) => {
+      if (progress === 0 && message === 'Waiting for account credit coordination') busy.resolve(true);
+    } },
+    before: (competing) => Promise.race([busy.promise, competing.then(() => false, () => false)]),
+  };
 }

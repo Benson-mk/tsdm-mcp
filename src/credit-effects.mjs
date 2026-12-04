@@ -25,13 +25,21 @@ function openPending(path) {
   }
 }
 
-async function lockAccount(db, signal) {
+async function lockAccount(db, { signal, _meta, sendNotification }) {
+  const progressToken = _meta?.progressToken;
+  let notified = false;
   while (!signal?.aborted) {
     try {
       db.exec('BEGIN IMMEDIATE');
       return;
     } catch (error) {
       if (error.errcode !== 5) throw error;
+      if (progressToken !== undefined && !notified) {
+        notified = true;
+        void sendNotification({ method: 'notifications/progress', params: {
+          progressToken, progress: 0, message: 'Waiting for account credit coordination',
+        } }).catch(() => {});
+      }
       await wait(30, undefined, { signal });
     }
   }
@@ -39,7 +47,8 @@ async function lockAccount(db, signal) {
 }
 
 export function createCreditEffectCoordinator({ origin, effectDir }) {
-  return async function withCreditEffect(accountAccess, { account, signal, reconcile }, run) {
+  return async function withCreditEffect(accountAccess, { account, request, onPending }, run) {
+    const { signal } = request;
     const approved = accountAccess.list().find((entry) => entry.account === account);
     if (!approved) return accountAccess.withVerifiedAccount(account, () => ({ status: 'identity_unverified', account }));
     const { uid } = approved;
@@ -52,21 +61,21 @@ export function createCreditEffectCoordinator({ origin, effectDir }) {
       privateDirectory(directory);
       const key = createHash('sha256').update(`${origin}\0${uid}`).digest('hex');
       lock = new DatabaseSync(join(directory, `${key}.lock.sqlite`));
-      await lockAccount(lock, signal);
+      await lockAccount(lock, request);
       pending = openPending(join(directory, `${key}.pending.sqlite`));
       const current = pending.prepare('SELECT effect FROM pending WHERE slot = 1').get();
       const clear = () => pending.prepare('DELETE FROM pending WHERE slot = 1').run();
       if (signal?.aborted) return { status: 'not_dispatched', account, uid };
-      return await accountAccess.withVerifiedAccount(account, async (options, verifiedUid) => {
-        if (verifiedUid !== uid) return { status: 'wrong_account', account, uid };
+      return await accountAccess.withVerifiedAccount(account, async (options, verifiedUid, reportWrongAccount) => {
+        if (verifiedUid !== uid) return { ...await reportWrongAccount(), dispatch: 'not_dispatched' };
         if (current) {
           const marker = JSON.parse(current.effect);
-          const known = await reconcile?.(options, uid, marker);
-          if (known) {
-            clear();
-            return known;
-          }
-          return { status: 'unknown', account, uid, pendingEffect: marker.kind };
+          const observation = await onPending?.({ ...options, transport: { request(url, request) {
+            if (request.method === 'POST' || request.effect === true) throw new Error('A previous credit effect remains pending.');
+            return options.transport.request(url, request);
+          } } }, uid, marker);
+          if (observation?.settled === true) clear();
+          return observation?.result ?? { status: 'unknown', account, uid, pendingEffect: marker.kind };
         }
         const guard = {
           transport(marker) {

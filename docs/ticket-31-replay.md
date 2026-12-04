@@ -6,6 +6,8 @@ A `delivered` result carries `file` in `structuredContent`. Decode its `base64` 
 
 Set `TSDM_PRIVATE_ATTACHMENT_RESULTS=1` only for a harness configured by the local user to keep the requesting call’s structured results private. Keep this variable unset when the harness cannot keep those results private. In an enabled launch, an external redirect produces `external_handoff` and an `external` object confined to the original tool result’s `structuredContent`. It is never in the text result. The object carries the intact destination and a credentialless GET contract with no referrer and manual redirects. The MCP sends no external request. A harness can choose whether to fetch independently under that contract. With the setting unset, the result is `open_source_post` with the exact original forum post URL instead. A handoff carries no bytes and establishes no later download.
 
+If the download reports that a seller purchase is required or that access is denied, the tool returns unverified access and the exact source post. A partial file can retain verified access while delivery remains incomplete. General thread results omit signed forum attachment destinations from inline content.
+
 ## Replay
 
 Run from a clean checkout on a POSIX system with Node.js 26.x, npm, Git, and OpenSSL.

@@ -33,8 +33,8 @@ export function registerAttachmentDeliveryTools(server, accountAccess, privateAt
       const matches = exactPost?.attachments?.filter(({ id }) => id === attachmentId) ?? [];
       if (exactPost?.restriction || matches.length !== 1) return { status: 'access_unverified', ...target, access: 'not-verified', delivered: false };
 
-      const summary = (status, { delivered = false, acknowledgement = 'not_requested', next = false } = {}) => ({
-        status, ...target, access: 'verified', acknowledgement,
+      const summary = (status, { delivered = false, access = 'verified', acknowledgement = 'not_requested', next = false } = {}) => ({
+        status, ...target, access, acknowledgement,
         debit: acknowledgement === 'unknown' ? 'unverified' : 'not_applicable', delivered, ...(next && { postURL }),
       });
       if (signal.aborted) return summary('retrieval_cancelled');
@@ -50,6 +50,12 @@ export function registerAttachmentDeliveryTools(server, accountAccess, privateAt
         if (!privateAttachmentResults) return summary('open_source_post', { next: true });
         const { destination, method, credentials, referrerPolicy, redirect } = transfer;
         return { ...summary('external_handoff'), privatePayload: { external: { destination, method, credentials, referrerPolicy, redirect } } };
+      }
+      if (transfer.kind === 'browser-handoff' && transfer.reason === 'purchase') {
+        return summary('seller_purchase_required', { access: 'not-verified', next: true });
+      }
+      if (transfer.kind === 'refused' || transfer.kind === 'session-changed') {
+        return summary('access_unverified', { access: 'not-verified', next: true });
       }
       if (transfer.kind === 'credit-required') return summary('unquoted_download_charge', { next: true });
       return summary('retrieval_incomplete', { acknowledgement: 'unknown', next: true });

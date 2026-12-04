@@ -31,13 +31,13 @@ export function registerCheckInTools(server, accountAccess, withCreditEffect) {
     description: 'Deliberately check in for the selected account once, then inspect attendance.',
     annotations: sendAnnotations,
     inputSchema: { account: accountInput, feeling: feelings.default('kx'), message: z.string().default('') },
-  }, async ({ account, feeling, message }, { signal }) => {
-    const result = await withCreditEffect(accountAccess, { account, signal,
-      async reconcile(options, uid, marker) {
+  }, async ({ account, feeling, message }, request) => {
+    const result = await withCreditEffect(accountAccess, { account, request,
+      async onPending(options, uid, marker) {
         if (marker.kind !== 'check-in' || marker.dayStart === undefined) return;
         const observed = await createCreditsClient(options).readAttendance();
         if (observed.kind === 'attendance' && observed.checkedToday && observed.dayStart === marker.dayStart) {
-          return { status: 'attendance-observed', account, uid, attendance: view(observed) };
+          return { settled: true, result: { status: 'attendance-observed', account, uid, attendance: view(observed) } };
         }
       },
     }, async (options, uid, guard) => {
