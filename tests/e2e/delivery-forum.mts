@@ -1,44 +1,52 @@
 import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:https';
+import { z } from 'zod';
+import type { ForumRoute } from './forum.mts';
 
 export const threadId = '94';
 export const postId = '941';
-export const attachmentCases = { '611': 'complete', '612': 'partial', '613': 'credit', '614': 'external', '615': 'redirect', '616': 'purchase', '617': 'denied' };
-const html = (text) => text.replaceAll('&', '&amp;');
+export const attachmentCases = { '611': 'complete', '612': 'partial', '613': 'credit', '614': 'external', '615': 'redirect', '616': 'purchase', '617': 'denied' } as const;
+export type DeliveryAttachmentId = keyof typeof attachmentCases;
+export const structuredFields = z.record(z.string(), z.unknown());
+export const returnedFile = z.strictObject({ encoding: z.literal('base64'), base64: z.string(),
+  filename: z.string(), contentType: z.literal('application/octet-stream') });
+const html = (text: string) => text.replaceAll('&', '&amp;');
 
 export function createDeliveryFixture() {
   const file = Buffer.concat([Buffer.from([0, 255, 128, 1]), randomBytes(63)]);
-  const signatures = new Map();
-  const shares = [];
-  const externalRequests = [];
-  const privateValues = [];
-  let storage;
-  let storageOrigin;
-  let nextSourceUid;
+  const signatures = new Map<string, { aid: DeliveryAttachmentId; session: string | null }>();
+  const shares: { session: string | null; destination: string }[] = [];
+  const externalRequests: { credentials: boolean; referer: boolean }[] = [];
+  const privateValues: string[] = [];
+  let storage: ReturnType<typeof createServer> | undefined;
+  let storageOrigin: string | undefined;
+  let nextSourceUid: string | undefined;
 
-  async function startStorage(certificate, key) {
-    storage = createServer({ cert: await readFile(certificate), key: await readFile(key) }, (request, response) => {
+  async function startStorage(certificate: string, key: string) {
+    const listener = storage = createServer({ cert: await readFile(certificate), key: await readFile(key) }, (request, response) => {
       externalRequests.push({ credentials: Boolean(request.headers.cookie || request.headers.authorization), referer: Boolean(request.headers.referer) });
       response.writeHead(302, { Location: '/second' });
       response.end();
     });
-    await new Promise((resolve, reject) => { storage.once('error', reject); storage.listen(0, '127.0.0.1', resolve); });
-    storageOrigin = `https://127.0.0.1:${storage.address().port}`;
+    await new Promise<void>((resolve, reject) => { listener.once('error', reject); listener.listen(0, '127.0.0.1', resolve); });
+    const address = listener.address();
+    if (!address || typeof address === 'string') throw new Error('Fictional storage did not bind to a TCP address');
+    storageOrigin = `https://127.0.0.1:${address.port}`;
   }
 
-  function sign(aid, uid, session) {
+  function sign(aid: DeliveryAttachmentId, uid: string, session: string | null) {
     const value = btoa(`${aid}|${randomBytes(12).toString('hex')}|1700000000|${uid}|${threadId}`);
     signatures.set(value, { aid, session });
     privateValues.push(value);
     return `/forum.php?mod=attachment&aid=${encodeURIComponent(value)}`;
   }
 
-  async function handleRoute({ request, response, url, actor, uid, session, record, answer }) {
+  async function handleRoute({ request, response, url, actor, uid, session, record, answer }: ForumRoute) {
     if (url.pathname !== '/forum.php') return false;
     const { searchParams: q } = url;
     if (q.get('mod') === 'viewthread' && q.get('tid') === threadId && actor === 'A') {
-      const ids = Object.keys(attachmentCases);
+      const ids = Object.keys(attachmentCases).filter((key): key is DeliveryAttachmentId => Object.hasOwn(attachmentCases, key));
       const responseUid = nextSourceUid;
       nextSourceUid = undefined;
       record('attachment-source', { threadId, postId, ids, ...(responseUid && { responseUid }) });
@@ -55,7 +63,8 @@ ${ids.map((id) => `<dl class="tattl"><dd><p class="attnm"><a id="aid${id}" href=
       return true;
     }
     if (q.get('mod') !== 'attachment') return false;
-    const proof = signatures.get(q.get('aid'));
+    const signature = q.get('aid');
+    const proof = signature === null ? undefined : signatures.get(signature);
     if (!proof || proof.session !== session) {
       record('invalid-attachment-source');
       answer({ ok: 0 }, 403);
@@ -75,6 +84,7 @@ ${ids.map((id) => `<dl class="tattl"><dd><p class="attnm"><a id="aid${id}" href=
     } else if (outcome === 'denied') {
       answer('<div id="messagetext"><p>Access declined</p></div>', 403);
     } else if (outcome === 'external' || outcome === 'redirect') {
+      if (!storageOrigin) throw new Error('Fictional storage has not started');
       const secret = randomBytes(24).toString('hex');
       const destination = `${storageOrigin}/object?token=${secret}&download=1`;
       privateValues.push(secret, destination);
@@ -93,11 +103,12 @@ ${ids.map((id) => `<dl class="tattl"><dd><p class="attnm"><a id="aid${id}" href=
   }
 
   return { handleRoute, startStorage, file, shares, privateValues, externalRequests,
-    setNextSourceUid(uid) { nextSourceUid = uid; },
+    setNextSourceUid(uid: string) { nextSourceUid = uid; },
     async closeStorage() {
       if (!storage) return;
-      const closed = new Promise((resolve, reject) => storage.close((error) => error ? reject(error) : resolve()));
-      storage.closeAllConnections();
+      const listener = storage;
+      const closed = new Promise<void>((resolve, reject) => listener.close((error) => error ? reject(error) : resolve()));
+      listener.closeAllConnections();
       await closed;
     },
   };
