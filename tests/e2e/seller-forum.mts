@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import type { ForumRoute } from './forum.mjs';
+import type { ForumRoute } from './forum.mts';
 
 export const threadId = '84';
 export type OfferId = '511' | '512' | '513' | '514' | '515' | '516' | '517' | '518';

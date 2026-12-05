@@ -6,8 +6,8 @@ import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import type { RequestOptions } from '@modelcontextprotocol/sdk/shared/protocol.js';
 import { z } from 'zod';
-import { startForum } from './forum.mjs';
-import { observeCreditContention, observeToolResult, startHarness, writePrivateJson } from './harness.mjs';
+import { startForum } from './forum.mts';
+import { observeCreditContention, observeToolResult, startHarness, writePrivateJson } from './harness.mts';
 import { createSellerFixture, offers, threadId, type Buyer, type OfferId } from './seller-forum.mts';
 
 type Harness = Awaited<ReturnType<typeof startHarness>>;
@@ -52,7 +52,7 @@ const approvals: Record<'H1' | 'H2', Buyer[]> = { H1: ['A', 'B'], H2: ['A'] };
 const report = { ticket: 30, candidate: { revision: git('rev-parse', 'HEAD'), dirty: Boolean(git('status', '--porcelain')) },
   sdk: { version: sdk.version, integrity: lock.packages['node_modules/tsdm-sdk'].integrity },
   fixture: { files: { 'replay-30.mts': await hash('./replay-30.mts'), 'seller-forum.mts': await hash('./seller-forum.mts'),
-    'forum.mjs': await hash('./forum.mjs'), 'harness.mjs': await hash('./harness.mjs') },
+    'forum.mts': await hash('./forum.mts'), 'harness.mts': await hash('./harness.mts') },
     reset: { accounts: { A: '101', B: '202' }, approvals, defaultA: 10, offers, threadId, ...fixture.snapshot() } } };
 const cases: ReplayCase[] = [];
 let unexpectedStderr: HarnessName[] | undefined;

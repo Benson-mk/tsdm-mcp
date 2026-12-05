@@ -10,7 +10,7 @@ const scenario = (name, ...steps) => steps.map((step) => `${name}/${step}`);
 const privacyProbe = 'private-canary-is-rejected-before-source-report-write';
 
 export const replays = [
-  [17, 'forum.mjs', 'Account selection and identity', [
+  [17, 'forum.mts', 'Account selection and identity', [
     'stdio-startup-H1', 'discover-tools', 'approved-accounts-only', 'first-spendable-balance', 'fresh-identity-on-reused-session',
     'unverified-identity-stops', 'wrong-uid-stops', 'wrong-uid-attention-stops-new-work-until-recovery',
     'deliberate-ordinary-recovery-after-wrong-uid', 'selection-required', 'unapproved-b-stops', 'stdio-startup-H2',

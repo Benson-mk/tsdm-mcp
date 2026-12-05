@@ -4,8 +4,8 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { startForum } from './forum.mjs';
-import { observeToolResult, startHarness, writePrivateJson } from './harness.mjs';
+import { startForum } from './forum.mts';
+import { observeToolResult, startHarness, writePrivateJson } from './harness.mts';
 import { createReplyFixture, initialThreads } from './reply-forum.mjs';
 import { interruptAfterAcceptance } from './send-interruption.mjs';
 
@@ -18,7 +18,7 @@ const report = {
   ticket: 22,
   candidate: { revision: git('rev-parse', 'HEAD'), dirty: Boolean(git('status', '--porcelain')) },
   sdk: { version: sdk.version, integrity: lock.packages['node_modules/tsdm-sdk'].integrity },
-  fixture: { sha256: await hash('./reply-forum.mjs'), sharedForumSha256: await hash('./forum.mjs'),
+  fixture: { sha256: await hash('./reply-forum.mjs'), sharedForumSha256: await hash('./forum.mts'),
     reset: { threads: initialThreads, accounts: { A: { uid: '101' }, B: { uid: '202' } },
       approvals: { H1: ['A', 'B'] }, acceptedReplies: 0, signedInSessions: 0 } },
   cases: [],

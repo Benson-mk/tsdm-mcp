@@ -5,8 +5,8 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { startForum } from './forum.mjs';
-import { observeCreditContention, observeToolResult, startHarness, writePrivateJson } from './harness.mjs';
+import { startForum } from './forum.mts';
+import { observeCreditContention, observeToolResult, startHarness, writePrivateJson } from './harness.mts';
 import { awardPath, createPacketFixture, packetTargets } from './packets-forum.mjs';
 
 const file = 'artifacts/ticket-27.json';
@@ -18,7 +18,7 @@ const fixture = createPacketFixture();
 const approvals = { H1: ['A', 'B'], H2: ['A'], 'H1-restart': ['A', 'B'] };
 const report = { ticket: 27, candidate: { revision: git('rev-parse', 'HEAD'), dirty: Boolean(git('status', '--porcelain')) },
   sdk: { version: sdk.version, integrity: lock.packages['node_modules/tsdm-sdk'].integrity },
-  fixture: { sha256: await sha('./packets-forum.mjs'), sharedForumSha256: await sha('./forum.mjs'), sellerSha256: await sha('./seller-forum.mts'),
+  fixture: { sha256: await sha('./packets-forum.mjs'), sharedForumSha256: await sha('./forum.mts'), sellerSha256: await sha('./seller-forum.mts'),
     reset: { accounts: { A: '101', B: '202' }, approvals, packetTargets, state: fixture.snapshot() } }, cases: [] };
 const directory = await mkdtemp(join(tmpdir(), 'tsdm-mcp-packets-'));
 const harnesses = new Map();

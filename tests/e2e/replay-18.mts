@@ -5,15 +5,29 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
-import { balances, startForum } from './forum.mjs';
-import { observeToolResult, startHarness, writePrivateJson } from './harness.mjs';
+import { balances, startForum, type FixtureAccount, type ForumRequest } from './forum.mts';
+import { observeToolResult, startHarness, writePrivateJson, type Harness } from './harness.mts';
+import sdk from '../../node_modules/tsdm-sdk/package.json' with { type: 'json' };
+import lock from '../../package-lock.json' with { type: 'json' };
+
+type Facts = Record<string, unknown>;
+type Verdict = 'pass' | 'fail';
+
+
+type Forum = Awaited<ReturnType<typeof startForum>>;
+type HarnessName = 'H1' | 'H2' | 'H3';
+type Reset = { poolFiles: number; approvals: Partial<Record<HarnessName, string[]>>; signedInSessions: number;
+  startupOrder?: readonly [HarnessName, HarnessName]; unavailableAccount?: FixtureAccount };
+type Observed = { orderedRequests: ForumRequest[]; counts: ReturnType<typeof count>; result: Facts };
+type ReplayScenario = { id: string; reset: Reset;
+  cases: { id: string; input: Facts; expected: Observed; observed: Observed; verdict: Verdict }[];
+  setupFailure?: string; unexpectedStderr?: string[]; verdict?: Verdict };
+const scenarios: ReplayScenario[] = [];
 
 const reportPath = 'artifacts/ticket-18.json';
-const approvals = { H1: ['A', 'B'], H2: ['A'], H3: [] };
-const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
-const sdk = JSON.parse(await readFile('node_modules/tsdm-sdk/package.json', 'utf8'));
-const lock = JSON.parse(await readFile('package-lock.json', 'utf8'));
-const fixtureHashes = await Promise.all(['forum.mjs', 'harness.mjs'].map(async (file) => {
+const approvals: Record<HarnessName, FixtureAccount[]> = { H1: ['A', 'B'], H2: ['A'], H3: [] };
+const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8' }).trim();
+const fixtureHashes = await Promise.all(['forum.mts', 'harness.mts'].map(async (file) => {
   const source = await readFile(new URL(file, import.meta.url));
   return [file, createHash('sha256').update(source).digest('hex')];
 }));
@@ -22,25 +36,25 @@ const report = {
   candidate: { revision: git('rev-parse', 'HEAD'), dirty: Boolean(git('status', '--porcelain')) },
   sdk: { version: sdk.version, integrity: lock.packages['node_modules/tsdm-sdk'].integrity },
   fixture: { sha256: Object.fromEntries(fixtureHashes), accounts: balances },
-  scenarios: [],
+  scenarios,
 };
 
-const data = (value, isError = false) => ({ outcome: 'tool-result', isError, data: value });
-const list = (names) => ({ accounts: names.map((account) => ({ account, uid: balances[account].uid })) });
-const balance = (account, amount = balances[account].spendableTsb) => ({
+const data = (value: Facts, isError = false) => ({ outcome: 'tool-result', isError, data: value });
+const list = (names: FixtureAccount[]) => ({ accounts: names.map((account) => ({ account, uid: balances[account].uid })) });
+const balance = (account: FixtureAccount, amount = balances[account].spendableTsb) => ({
   status: 'ok', account, uid: balances[account].uid, amount, creditType: 'tsb', creditName: '天使币',
 });
 const denied = { status: 'account_not_approved' };
-const status = (actor, session = null) => ({ operation: 'status', method: 'GET', actor, identity: actor, session });
-const verifiedRead = (actor, session, spendableTsb = balances[actor].spendableTsb) => [
+const status = (actor: string, session: string | null = null): ForumRequest => ({ operation: 'status', method: 'GET', actor, identity: actor, session });
+const verifiedRead = (actor: FixtureAccount, session: string, spendableTsb = balances[actor].spendableTsb): ForumRequest[] => [
   status(actor, session), status(actor, session), { operation: 'balance', method: 'GET', actor, spendableTsb, session },
 ];
-const firstRead = (actor, session) => [
+const firstRead = (actor: FixtureAccount, session: string): ForumRequest[] => [
   status('guest'), { operation: 'login-form', method: 'GET', actor: 'guest', session: null },
   { operation: 'login-submit', method: 'POST', actor, session }, ...verifiedRead(actor, session),
 ];
-function count(requests) {
-  const operation = (kind) => requests.filter((entry) => entry.operation === kind).length;
+function count(requests: ForumRequest[]) {
+  const operation = (kind: string) => requests.filter((entry) => entry.operation === kind).length;
   return {
     total: requests.length, balance: operation('balance'), login: operation('login-submit'),
     logout: operation('logout'), bank: operation('bank'),
@@ -50,60 +64,70 @@ function count(requests) {
   };
 }
 
-async function observe(promise) {
+async function observe<Result>(promise: Promise<Result>) {
   return Promise.race([
     promise,
     setTimeout(5_000, null, { ref: false }).then(() => { throw new Error('Fixture milestone timed out'); }),
   ]);
 }
 
-async function runScenario(id, reset, run) {
-  const scenario = { id, reset, cases: [] };
+type ScenarioContext = {
+  forum: Forum;
+  check(id: string, input: Facts, orderedRequests: ForumRequest[], result: Facts, invoke: () => Promise<Facts>): Promise<void>;
+  launch(name: HarnessName): Promise<{ connected: boolean; independentProcess: boolean }>;
+  close(name: HarnessName): Promise<boolean>;
+  call(name: HarnessName, tool: string, args: Facts, expected: Facts, isError?: boolean): Promise<Facts>;
+};
+
+async function runScenario(id: string, reset: Reset, run: (context: ScenarioContext) => Promise<void>) {
+  const scenario: ReplayScenario = { id, reset, cases: [] };
   report.scenarios.push(scenario);
   const directory = await mkdtemp(join(tmpdir(), 'tsdm-mcp-18-'));
-  let forum;
-  const harnesses = new Map();
-  const stopped = new Set();
+  let forum: Forum | undefined;
+  const harnesses = new Map<HarnessName, Harness>();
+  const stopped = new Set<HarnessName>();
   try {
-    forum = await startForum(directory, { traceSessions: true });
+    const currentForum = await startForum(directory, { traceSessions: true });
+    forum = currentForum;
     const accounts = reset.unavailableAccount === 'B'
-      ? { ...forum.accounts, B: { uid: balances.B.uid } }
-      : forum.accounts;
-    const pool = await writePrivateJson(join(directory, 'pool.json'), { origin: forum.origin, accounts });
+      ? { ...currentForum.accounts, B: { uid: balances.B.uid } }
+      : currentForum.accounts;
+    const pool = await writePrivateJson(join(directory, 'pool.json'), { origin: currentForum.origin, accounts });
 
-    async function check(id, input, orderedRequests, result, invoke) {
-      const start = forum.requests.length;
+    async function check(id: string, input: Facts, orderedRequests: ForumRequest[], result: Facts, invoke: () => Promise<Facts>) {
+      const start = currentForum.requests.length;
       let observedResult;
       try {
         observedResult = await invoke();
       } catch {
         observedResult = { outcome: 'replay-step-failed' };
       }
-      const requests = forum.requests.slice(start);
+      const requests = currentForum.requests.slice(start);
       const expected = { orderedRequests, counts: count(orderedRequests), result };
       const observed = { orderedRequests: requests, counts: count(requests), result: observedResult };
       scenario.cases.push({ id, input, expected, observed,
         verdict: isDeepStrictEqual(expected, observed) ? 'pass' : 'fail' });
     }
 
-    async function launch(name) {
+    async function launch(name: HarnessName) {
       const selected = name === 'H3' ? undefined : approvals[name];
-      const client = await startHarness({ name, pool, approvals: selected, certificate: forum.certificate, directory });
+      const client = await startHarness({ name, pool, approvals: selected, certificate: currentForum.certificate, directory });
       const independentProcess = Number.isSafeInteger(client.pid) &&
         Array.from(harnesses.values()).every(({ pid }) => pid !== client.pid);
       harnesses.set(name, client);
       return { connected: true, independentProcess };
     }
 
-    async function close(name) {
+    async function close(name: HarnessName) {
       const client = harnesses.get(name);
+      if (!client) throw new Error('Replay harness is unavailable.');
       await client.close();
       await observe(client.exited);
       stopped.add(name);
       return true;
     }
 
-    async function call(name, tool, args, expected, isError = false) {
+    async function call(name: HarnessName, tool: string, args: Facts, expected: Facts, isError = false) {
       const client = harnesses.get(name);
       if (!client) return { outcome: 'no-stdio-connection' };
       try {
@@ -113,7 +137,7 @@ async function runScenario(id, reset, run) {
       }
     }
 
-    await run({ forum, check, launch, close, call });
+    await run({ forum: currentForum, check, launch, close, call });
   } catch {
     scenario.setupFailure = 'fixture or harness setup failed';
   } finally {
@@ -128,14 +152,15 @@ async function runScenario(id, reset, run) {
     scenario.cases.every(({ verdict }) => verdict === 'pass') ? 'pass' : 'fail';
 }
 
-for (const startupOrder of [['H1', 'H2'], ['H2', 'H1']]) {
+const startupOrders = [['H1', 'H2'], ['H2', 'H1']] as const;
+for (const startupOrder of startupOrders) {
   const [first, survivor] = startupOrder;
   await runScenario(`start-${first}-first`, {
     poolFiles: 1, approvals, signedInSessions: 0, startupOrder,
   }, async ({ forum, check, launch, close, call }) => {
-    const sessionA = { [first]: 'session-1', [survivor]: 'session-2' };
+    const sessionA = { H1: first === 'H1' ? 'session-1' : 'session-2', H2: first === 'H2' ? 'session-1' : 'session-2' };
     const sessionB = 'session-3';
-    const read = (harness, account, expected = balance(account)) =>
+    const read = (harness: HarnessName, account: FixtureAccount, expected = balance(account)) =>
       call(harness, 'read_spendable_balance', { account }, expected);
     for (const harness of startupOrder) {
       const approved = list(approvals[harness]);
@@ -153,7 +178,7 @@ for (const startupOrder of [['H1', 'H2'], ['H2', 'H1']]) {
     await check('H1-can-read-B', { harness: 'H1', account: 'B' }, firstRead('B', sessionB),
       data(balance('B')), () => read('H1', 'B'));
 
-    async function overlap(firstActor, secondAmount, changeWallet = false) {
+    async function overlap(firstActor: FixtureAccount, secondAmount: number, changeWallet = false) {
       const hold = forum.holdNextBalance();
       const fromH1 = read('H1', firstActor);
       try {
@@ -219,8 +244,8 @@ await runScenario('unapproved-incomplete-record', {
     () => call('H2', 'read_spendable_balance', { account: 'A' }, balance('A')));
 });
 
-report.verdict = report.scenarios.every(({ verdict }) => verdict === 'pass') ? 'pass' : 'fail';
+const verdict = report.scenarios.every(({ verdict }) => verdict === 'pass') ? 'pass' : 'fail';
 await mkdir('artifacts', { recursive: true });
-await writeFile(reportPath, `${JSON.stringify(report, null, 2)}\n`);
-console.log(`Ticket #18 replay ${report.verdict}. Evidence written to ${reportPath}.`);
-process.exitCode = report.verdict === 'pass' ? 0 : 1;
+await writeFile(reportPath, `${JSON.stringify({ ...report, verdict }, null, 2)}\n`);
+console.log(`Ticket #18 replay ${verdict}. Evidence written to ${reportPath}.`);
+process.exitCode = verdict === 'pass' ? 0 : 1;

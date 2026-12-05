@@ -4,8 +4,8 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { startForum } from './forum.mjs';
-import { observeCreditContention, observeToolResult, startHarness, writePrivateJson } from './harness.mjs';
+import { startForum } from './forum.mts';
+import { observeCreditContention, observeToolResult, startHarness, writePrivateJson } from './harness.mts';
 import { createCheckInFixture } from './check-in-forum.mjs';
 
 const reportPath = 'artifacts/ticket-26.json';
@@ -20,7 +20,7 @@ let day = 1796342400;
 const approvals = { H1: ['A', 'B'], H2: ['A'], 'H1-restart': ['A', 'B'] };
 const report = { ticket: 26, candidate: { revision: git('rev-parse', 'HEAD'), dirty: Boolean(git('status', '--porcelain')) },
   sdk: { version: sdk.version, integrity: lock.packages['node_modules/tsdm-sdk'].integrity },
-  fixture: { sha256: await hash('./check-in-forum.mjs'), sharedForumSha256: await hash('./forum.mjs'),
+  fixture: { sha256: await hash('./check-in-forum.mjs'), sharedForumSha256: await hash('./forum.mts'),
     reset: { accounts: { A: '101', B: '202' }, approvals, dayStart: day, attendance: [], pendingEffects: 0 } }, cases: [] };
 const harnesses = new Map();
 let forum;

@@ -6,17 +6,31 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
-import { balances } from './forum.mjs';
-import { observeToolResult, startHarness, writePrivateJson } from './harness.mjs';
-import { startSignInForum } from './sign-in-forum.mjs';
+import { z } from 'zod';
+import { balances, type FixtureAccount, type ForumRequest } from './forum.mts';
+import { observeToolResult, startHarness, writePrivateJson, type Harness } from './harness.mts';
+import { startSignInForum, type StatusFault, type LoginFault } from './sign-in-forum.mts';
+import sdk from '../../node_modules/tsdm-sdk/package.json' with { type: 'json' };
+import lock from '../../package-lock.json' with { type: 'json' };
 
-const secrets = [];
+type Facts = Record<string, unknown>;
+type Verdict = 'pass' | 'fail';
+
+
+type Forum = Awaited<ReturnType<typeof startSignInForum>>;
+type HarnessName = 'H1' | 'H2' | 'H3';
+type BrowserExport = Awaited<ReturnType<Forum['completeBrowserSignIn']>>;
+type Observation = { orderedRequests: ForumRequest[]; counts: ReturnType<typeof counts>; result: Facts };
+type Scenario = { id: string; reset: { sharedPoolFiles: number; signedInSessions: number; approvals: Record<string, string[]>;
+  privateDirectoryPerHarness: boolean }; cases: { id: string; input: Facts; expected: Observation; observed: Observation; verdict: Verdict }[];
+  privacyVerified?: boolean; setupFailure?: string; unexpectedStderr?: string[]; verdict?: Verdict };
+const handoffSchema = z.object({ account: z.string(), reason: z.string(), sessionFile: z.string(), loginUrl: z.url() });
+const scenarios: Scenario[] = [];
+const secrets: string[] = [];
 const reportPath = 'artifacts/ticket-19.json';
 const approvals = { H1: ['A', 'B'], H2: ['A'], H3: [] };
-const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
-const sdk = JSON.parse(await readFile('node_modules/tsdm-sdk/package.json', 'utf8'));
-const lock = JSON.parse(await readFile('package-lock.json', 'utf8'));
-const hashes = await Promise.all(['forum.mjs', 'harness.mjs', 'sign-in-forum.mjs'].map(async (name) => {
+const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8' }).trim();
+const hashes = await Promise.all(['forum.mts', 'harness.mts', 'sign-in-forum.mts'].map(async (name) => {
   const bytes = await readFile(new URL(name, import.meta.url));
   return [name, createHash('sha256').update(bytes).digest('hex')];
 }));
@@ -25,21 +39,21 @@ const report = {
   candidate: { revision: git('rev-parse', 'HEAD'), dirty: Boolean(git('status', '--porcelain')) },
   sdk: { version: sdk.version, integrity: lock.packages['node_modules/tsdm-sdk'].integrity },
   fixture: { sha256: Object.fromEntries(hashes), accounts: balances },
-  scenarios: [],
+  scenarios,
 };
 
-const request = (operation, actor = 'guest', session = null, extras = {}) => ({
+const request = (operation: string, actor = 'guest', session: string | null = null, extras: Facts = {}): ForumRequest => ({
   operation, actor, session, method: ['login-submit', 'browser-submit'].includes(operation) ? 'POST' : 'GET', ...extras,
 });
-const status = (actor = 'guest', session = null, identity = actor) => request('status', actor, session, { identity });
-const native = (actor = 'guest', session = null) => request('native-identity', actor, session, { identity: 'unverified' });
+const status = (actor = 'guest', session: string | null = null, identity = actor) => request('status', actor, session, { identity });
+const native = (actor = 'guest', session: string | null = null) => request('native-identity', actor, session, { identity: 'unverified' });
 const form = request('login-form');
-const submit = (session = null) => request('login-submit', 'A', session);
-const ordinary = (session) => [status(), form, submit(session), status('A', session)];
-const readTrace = (session) => [status('A', session), status('A', session), request('balance', 'A', session, { spendableTsb: 3 })];
-const browserTrace = (actor, session) => [request('browser-form'), request('browser-submit', 'guest', null, { authenticated: actor, issued: session })];
-const counts = (requests) => {
-  const count = (operation) => requests.filter((entry) => entry.operation === operation).length;
+const submit = (session: string | null = null) => request('login-submit', 'A', session);
+const ordinary = (session: string) => [status(), form, submit(session), status('A', session)];
+const readTrace = (session: string) => [status('A', session), status('A', session), request('balance', 'A', session, { spendableTsb: 3 })];
+const browserTrace = (actor: FixtureAccount, session: string) => [request('browser-form'), request('browser-submit', 'guest', null, { authenticated: actor, issued: session })];
+const counts = (requests: ForumRequest[]) => {
+  const count = (operation: string) => requests.filter((entry) => entry.operation === operation).length;
   return {
     total: requests.length, status: count('status'), nativeIdentity: count('native-identity'),
     loginSubmissions: count('login-submit'), browserSubmissions: count('browser-submit'),
@@ -49,7 +63,7 @@ const counts = (requests) => {
   };
 };
 
-const data = (value, isError = false) => ({ outcome: 'tool-result', isError, data: value });
+const data = (value: Facts, isError = false) => ({ outcome: 'tool-result', isError, data: value });
 const verified = { status: 'verified', account: 'A', uid: '101' };
 const wallet = { status: 'ok', account: 'A', uid: '101', amount: 3, creditType: 'tsb', creditName: '天使币' };
 const denied = { status: 'account_not_approved' };
@@ -58,56 +72,69 @@ const limited = { status: 'rate_limited', account: 'A', retryAfterSeconds: 1 };
 const possibleLogin = { loginDispatch: 'possible', nextStep: 'deliberate_recovery' };
 const browser = { status: 'sign_in_required', account: 'A', nextStep: 'private_browser_sign_in' };
 const wrong = { ...browser, status: 'wrong_account' };
-const beforeWork = (value) => ({ ...value, dispatch: 'not_dispatched' });
+const beforeWork = (value: Facts) => ({ ...value, dispatch: 'not_dispatched' });
 const balanceTool = 'read_spendable_balance';
 const recoveryTool = 'recover_sign_in';
 const account = { account: 'A' };
 const useBrowser = { ...account, method: 'browser' };
 const useOrdinary = { ...account, method: 'ordinary' };
 
-async function scenario(id, activeHarnesses, run) {
-  const entry = { id, reset: { sharedPoolFiles: 1, signedInSessions: 0, approvals: Object.fromEntries(
+type ScenarioContext = {
+  forum: Forum;
+  launch(name: HarnessName): Promise<{ connected: boolean; independentProcess: boolean }>;
+  check(id: string, input: Facts, orderedRequests: ForumRequest[], result: Facts, invoke: () => Promise<Facts>): Promise<void>;
+  call(harness: HarnessName, tool: string, args: Facts, expected: Facts, isError?: boolean): Promise<Facts>;
+  inspectHandoff(name: HarnessName, reason: string): Promise<{ facts: { matchesExpected: boolean; ownerOnly: boolean };
+    directory: string; handoff: z.infer<typeof handoffSchema> }>;
+  emptyMailbox(name: HarnessName): Promise<boolean>;
+};
+
+async function scenario(id: string, activeHarnesses: HarnessName[], run: (context: ScenarioContext) => Promise<void>) {
+  const entry: Scenario = { id, reset: { sharedPoolFiles: 1, signedInSessions: 0, approvals: Object.fromEntries(
     activeHarnesses.map((name) => [name, approvals[name]])), privateDirectoryPerHarness: true }, cases: [] };
   report.scenarios.push(entry);
   const directory = await mkdtemp(join(tmpdir(), 'tsdm-mcp-19-'));
-  let forum;
-  const clients = new Map();
-  const privateDirs = new Map();
+  let forum: Forum | undefined;
+  const clients = new Map<HarnessName, Harness>();
+  const privateDirs = new Map<HarnessName, string>();
   const receiptIsSafe = { value: true };
   try {
-    forum = await startSignInForum(directory);
-    const pool = await writePrivateJson(join(directory, 'pool.json'), { origin: forum.origin, accounts: forum.accounts });
-    const privateValues = [forum.origin, directory, ...Object.values(forum.accounts).flatMap(({ identifier, password }) => [identifier, password])];
+    const currentForum = await startSignInForum(directory);
+    forum = currentForum;
+    const pool = await writePrivateJson(join(directory, 'pool.json'), { origin: currentForum.origin, accounts: currentForum.accounts });
+    const privateValues = [currentForum.origin, directory, ...Object.values(currentForum.accounts).flatMap(({ identifier, password }) => [identifier, password])];
 
-    async function launch(name) {
+    async function launch(name: HarnessName) {
       const signInDir = await mkdtemp(join(directory, `${name}-`));
       const approvalsForHarness = name === 'H3' ? undefined : approvals[name];
-      const client = await startHarness({ name, pool, approvals: approvalsForHarness, certificate: forum.certificate, directory, signInDir });
+      const client = await startHarness({ name, pool, approvals: approvalsForHarness, certificate: currentForum.certificate, directory, signInDir });
       const independentProcess = Number.isSafeInteger(client.pid) && [...clients.values()].every(({ pid }) => pid !== client.pid);
       privateDirs.set(name, signInDir);
       clients.set(name, client);
       return { connected: true, independentProcess };
     }
 
-    async function check(id, input, orderedRequests, result, invoke) {
-      const start = forum.requests.length;
+    async function check(id: string, input: Facts, orderedRequests: ForumRequest[], result: Facts, invoke: () => Promise<Facts>) {
+      const start = currentForum.requests.length;
       let observedResult;
       try {
         observedResult = await invoke();
       } catch {
         observedResult = { outcome: 'replay-step-failed' };
       }
-      const requests = forum.requests.slice(start);
+      const requests = currentForum.requests.slice(start);
       const expected = { orderedRequests, counts: counts(orderedRequests), result };
       const observed = { orderedRequests: requests, counts: counts(requests), result: observedResult };
       entry.cases.push({ id, input, expected, observed, verdict: isDeepStrictEqual(expected, observed) ? 'pass' : 'fail' });
     }
 
-    async function call(harness, tool, args, expected, isError = false) {
+    async function call(harness: HarnessName, tool: string, args: Facts, expected: Facts, isError = false) {
       try {
-        const receipt = await clients.get(harness).call(tool, args);
+        const client = clients.get(harness);
+        if (!client) throw new Error('Replay harness is unavailable.');
+        const receipt = await client.call(tool, args);
         const raw = JSON.stringify(receipt);
-        if (containsPrivateValue(raw, [...privateValues, ...forum.privateValues]) ||
+        if (containsPrivateValue(raw, [...privateValues, ...currentForum.privateValues]) ||
             Object.keys(receipt).some((key) => !['isError', 'structuredContent', 'content'].includes(key))) {
           receiptIsSafe.value = false;
           return { outcome: 'unsafe-tool-result' };
@@ -118,23 +145,29 @@ async function scenario(id, activeHarnesses, run) {
       }
     }
 
-    async function inspectHandoff(name, reason) {
+    function privateDirectory(name: HarnessName): string {
       const root = privateDirs.get(name);
+      if (!root) throw new Error('Replay mailbox is unavailable.');
+      return root;
+    }
+
+    async function inspectHandoff(name: HarnessName, reason: string) {
+      const root = privateDirectory(name);
       const folders = await readdir(root);
       if (folders.length !== 1 || !folders[0].startsWith('sign-in-')) throw new Error('Expected one private sign-in request');
       const directory = join(root, folders[0]);
       const path = join(directory, 'request.json');
-      const handoff = JSON.parse(await readFile(path, 'utf8'));
+      const handoff = handoffSchema.parse(JSON.parse(await readFile(path, 'utf8')));
       const matchesExpected = handoff.account === 'A' && handoff.reason === reason && handoff.sessionFile === 'session.json' &&
-        handoff.loginUrl === `${forum.origin}/member.php?mod=logging&action=login`;
+        handoff.loginUrl === `${currentForum.origin}/member.php?mod=logging&action=login`;
       const ownerOnly = ((await stat(root)).mode & 0o077) === 0 && ((await stat(directory)).mode & 0o077) === 0 &&
         ((await stat(path)).mode & 0o077) === 0;
       return { facts: { matchesExpected, ownerOnly }, directory, handoff };
     }
 
-    const emptyMailbox = async (name) => (await readdir(privateDirs.get(name))).length === 0;
-    await run({ forum, launch, check, call, inspectHandoff, emptyMailbox });
-    entry.privacyVerified = receiptIsSafe.value && !containsPrivateValue(JSON.stringify(entry), [...privateValues, ...forum.privateValues]);
+    const emptyMailbox = async (name: HarnessName) => (await readdir(privateDirectory(name))).length === 0;
+    await run({ forum: currentForum, launch, check, call, inspectHandoff, emptyMailbox });
+    entry.privacyVerified = receiptIsSafe.value && !containsPrivateValue(JSON.stringify(entry), [...privateValues, ...currentForum.privateValues]);
   } catch {
     entry.setupFailure = 'fixture or replay setup failed';
   } finally {
@@ -178,7 +211,8 @@ await scenario('confirmed-sign-out-and-interrupted-work', ['H1'], async ({ forum
 
 await scenario('identity-faults-and-cooldown', ['H1'], async ({ forum, launch, check, call }) => {
   await check('launch', { harness: 'H1' }, [], connected, () => launch('H1'));
-  for (const fault of ['unavailable', 'timeout', 'limited', 'busy']) {
+  const statusFaults: StatusFault[] = ['unavailable', 'timeout', 'limited', 'busy'];
+  for (const fault of statusFaults) {
     forum.setStatusFault(fault);
     const isLimited = ['limited', 'busy'].includes(fault);
     const expected = beforeWork(isLimited ? limited : unverified);
@@ -196,7 +230,8 @@ await scenario('identity-faults-and-cooldown', ['H1'], async ({ forum, launch, c
     () => call('H1', recoveryTool, useOrdinary, verified));
 });
 
-for (const fault of ['lost-before-headers', 'lost-after-headers', 'limited']) {
+const ambiguousLogin: LoginFault[] = ['lost-before-headers', 'lost-after-headers', 'limited'];
+for (const fault of ambiguousLogin) {
   await scenario(fault === 'limited' ? 'login-submission-rate-limit' : fault, ['H1'], async ({ forum, launch, check, call }) => {
     await check('launch', { harness: 'H1' }, [], connected, () => launch('H1'));
     forum.setLoginFault(fault);
@@ -226,7 +261,8 @@ for (const fault of ['lost-before-headers', 'lost-after-headers', 'limited']) {
   });
 }
 
-for (const fault of ['refused', 'wrong-uid']) {
+const stoppedLogin: LoginFault[] = ['refused', 'wrong-uid'];
+for (const fault of stoppedLogin) {
   await scenario(`login-${fault}`, ['H1'], async ({ forum, launch, check, call, inspectHandoff, emptyMailbox }) => {
     await check('launch', { harness: 'H1' }, [], connected, () => launch('H1'));
     forum.setLoginFault(fault);
@@ -255,7 +291,7 @@ await scenario('requester-private-browser-recovery', ['H1', 'H2', 'H3'], async (
   if (!forum.expireSession('session-1')) throw new Error('Fixture session was not established.');
   forum.setChallenge(true);
 
-  async function challenge(harness, otherHarness) {
+  async function challenge(harness: HarnessName, otherHarness?: HarnessName) {
     await check('challenge-stops-before-account-work', { harness, ...account, faultPoint: 'ordinary login requires a verification challenge' }, [status(), form],
       { caller: data(beforeWork(browser), true), handoff: fixtureHandoff, otherMailboxEmpty: true }, async () => ({
         caller: await call(harness, balanceTool, account, beforeWork(browser), true),
@@ -264,18 +300,19 @@ await scenario('requester-private-browser-recovery', ['H1', 'H2', 'H3'], async (
       }));
   }
 
-  async function signInPrivately(id, harness, actor, session) {
-    let browserExport;
+  async function signInPrivately(id: string, harness: HarnessName, actor: FixtureAccount, session: string) {
+    let browserExport: BrowserExport | undefined;
     await check(id, { harness, browserMember: actor }, browserTrace(actor, session),
       { browserReceivedSession: true }, async () => {
         const { handoff } = await inspectHandoff(harness, 'interactive_verification');
         browserExport = await forum.completeBrowserSignIn(handoff.loginUrl, actor);
         return { browserReceivedSession: browserExport.cookies.length === 1 };
       });
+    if (!browserExport) throw new Error('Replay browser export is unavailable.');
     return browserExport;
   }
 
-  async function placeExport(harness, browserExport) {
+  async function placeExport(harness: HarnessName, browserExport: BrowserExport) {
     const { directory } = await inspectHandoff(harness, 'interactive_verification');
     const incoming = await writePrivateJson(join(directory, 'incoming.json'), browserExport);
     await rename(incoming, join(directory, 'session.json'));
@@ -329,7 +366,7 @@ await scenario('requester-private-browser-recovery', ['H1', 'H2', 'H3'], async (
     }));
 });
 
-report.verdict = report.scenarios.every(({ verdict }) => verdict === 'pass') ? 'pass' : 'fail';
-const saved = await writeReplayEvidence(reportPath, report, secrets);
+const verdict = report.scenarios.every(({ verdict }) => verdict === 'pass') ? 'pass' : 'fail';
+const saved = await writeReplayEvidence(reportPath, { ...report, verdict }, secrets);
 console.log(`Ticket #19 replay ${saved.verdict}. Evidence written to ${reportPath}.`);
 process.exitCode = saved.verdict === 'pass' ? 0 : 1;

@@ -4,8 +4,8 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { startForum } from './forum.mjs';
-import { observeToolResult, startHarness, writePrivateJson } from './harness.mjs';
+import { startForum } from './forum.mts';
+import { observeToolResult, startHarness, writePrivateJson } from './harness.mts';
 import { createDiscoveryFixture, discoveryState } from './discovery-forum.mjs';
 
 const reportPath = 'artifacts/ticket-20.json';
@@ -17,7 +17,7 @@ const report = {
   ticket: 20,
   candidate: { revision: git('rev-parse', 'HEAD'), dirty: Boolean(git('status', '--porcelain')) },
   sdk: { version: sdk.version, integrity: lock.packages['node_modules/tsdm-sdk'].integrity },
-  fixture: { sha256: await hash('./discovery-forum.mjs'), sharedForumSha256: await hash('./forum.mjs'),
+  fixture: { sha256: await hash('./discovery-forum.mjs'), sharedForumSha256: await hash('./forum.mts'),
     reset: { ...discoveryState, accounts: { A: { uid: '101' }, B: { uid: '202' } }, approvals: { H1: ['A', 'B'] }, signedInSessions: 0 } },
   cases: [],
 };

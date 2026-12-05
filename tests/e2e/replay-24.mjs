@@ -5,8 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
-import { startForum } from './forum.mjs';
-import { observeToolResult, startHarness, writePrivateJson } from './harness.mjs';
+import { startForum } from './forum.mts';
+import { observeToolResult, startHarness, writePrivateJson } from './harness.mts';
 import { arrivedNotice, createNoticeFixture, finalNotice, initialNotices, newerNotice } from './notices-forum.mjs';
 
 const reportPath = 'artifacts/ticket-24.json';
@@ -19,8 +19,8 @@ const report = {
   ticket: 24,
   candidate: { revision: git('rev-parse', 'HEAD'), dirty: Boolean(git('status', '--porcelain')) },
   sdk: { version: sdk.version, integrity: lock.packages['node_modules/tsdm-sdk'].integrity },
-  fixture: { sha256: await hash('./notices-forum.mjs'), sharedForumSha256: await hash('./forum.mjs'),
-    harnessSha256: await hash('./harness.mjs'), reset: { accounts: { A: '101', B: '202' }, approvals: { H1: ['A', 'B'] },
+  fixture: { sha256: await hash('./notices-forum.mjs'), sharedForumSha256: await hash('./forum.mts'),
+    harnessSha256: await hash('./harness.mts'), reset: { accounts: { A: '101', B: '202' }, approvals: { H1: ['A', 'B'] },
       signedInSessions: 0, unread: fixture.snapshot() } },
   cases: [],
 };

@@ -4,8 +4,8 @@ import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promise
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { startForum, type ForumRequest } from './forum.mjs';
-import { observeToolResult, startHarness, writePrivateJson } from './harness.mjs';
+import { startForum, type ForumRequest } from './forum.mts';
+import { observeToolResult, startHarness, writePrivateJson } from './harness.mts';
 import { createPaidThreadFixture, targets, type TargetId } from './paid-thread-forum.mts';
 import sdk from '../../node_modules/tsdm-sdk/package.json' with { type: 'json' };
 import lock from '../../package-lock.json' with { type: 'json' };
@@ -31,8 +31,8 @@ const aliasHarness = { name: 'H3', approvals: ['Alternate'], uid: '101' };
 const cases: ReplayCase[] = [];
 const report = { ticket: 28, candidate: { revision: git('rev-parse', 'HEAD'), dirty: Boolean(git('status', '--porcelain')) },
   sdk: { version: sdk.version, integrity: lock.packages['node_modules/tsdm-sdk'].integrity },
-  fixture: { sha256: await hash('./paid-thread-forum.mts'), sharedForumSha256: await hash('./forum.mjs'),
-    harnessSha256: await hash('./harness.mjs'), reset: { accounts: { A: '101', B: '202' }, approvals, signedInSessions: 0,
+  fixture: { sha256: await hash('./paid-thread-forum.mts'), sharedForumSha256: await hash('./forum.mts'),
+    harnessSha256: await hash('./harness.mts'), reset: { accounts: { A: '101', B: '202' }, approvals, signedInSessions: 0,
       savedDefaultCap: null, aliasHarness, targets, ...fixture.snapshot() } }, cases };
 const directory = await mkdtemp(join(tmpdir(), 'tsdm-mcp-purchase-caps-'));
 let forum: Forum | undefined;
