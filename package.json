@@ -10,7 +10,7 @@
     "tsdm-mcp": "src/stdio.mjs"
   },
   "files": [
-    "src/",
+    "src/*.mjs",
     "docs/ticket-18-replay.md",
     "docs/ticket-19-replay.md",
     "docs/ticket-31-replay.md",
@@ -19,16 +19,28 @@
     "docs/v1-evidence-report.md",
     "docs/v1-qualification.md"
   ],
-  "bundleDependencies": true,
+  "bundleDependencies": [
+    "@modelcontextprotocol/sdk",
+    "tough-cookie",
+    "tsdm-sdk",
+    "zod"
+  ],
   "scripts": {
     "start": "node src/stdio.mjs",
     "test:e2e": "node tests/e2e/replay.mjs",
-    "qualify:v1": "node tests/e2e/qualify-v1.mjs"
+    "qualify:v1": "node tests/e2e/qualify-v1.mjs",
+    "check": "tsc --noEmit",
+    "build": "tsc && cp artifacts/build/src/stdio.mjs artifacts/build/src/reply-tools.mjs artifacts/build/src/send-evidence.mjs src/",
+    "check:generated": "tsc && cmp src/stdio.mjs artifacts/build/src/stdio.mjs && cmp src/reply-tools.mjs artifacts/build/src/reply-tools.mjs && cmp src/send-evidence.mjs artifacts/build/src/send-evidence.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",
     "tough-cookie": "6.1.0",
     "tsdm-sdk": "https://github.com/Benson-mk/tsdm-sdk/releases/download/v0.1.2/tsdm-sdk-0.1.2.tgz",
     "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.6",
+    "typescript": "6.0.3"
   }
 }

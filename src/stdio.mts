@@ -1,0 +1,43 @@
+#!/usr/bin/env node
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { registerAttachmentDeliveryTools } from './attachment-delivery-tools.mjs';
+import { registerAccountTools } from './account-tools.mjs';
+import { registerAuthoringTools } from './authoring-tools.mjs';
+import { registerCheckInTools } from './check-in-tools.mjs';
+import { loadConfiguration } from './config.mjs';
+import { createCreditEffectCoordinator } from './credit-effects.mjs';
+import { registerDiscoveryTools } from './discovery-tools.mjs';
+import { registerFavoriteTools } from './favorites-tools.mjs';
+import { createAccountAccess } from './forum-session.mjs';
+import { registerSellerAttachmentTools } from './seller-attachment-tools.mjs';
+import { registerReplyTools } from './reply-tools.mjs';
+import { registerNoticeTools } from './notice-tools.mjs';
+import { registerPacketTools } from './packet-tools.mjs';
+import { registerMessageTools } from './message-tools.mjs';
+import { registerPurchaseTools } from './purchase-tools.mjs';
+import packageMetadata from '../package.json' with { type: 'json' };
+
+try {
+  const { origin, accounts, signInDir, readDefaultPurchaseCap } = await loadConfiguration(process.env);
+  const { name, version } = packageMetadata;
+  const server = new McpServer({ name, version });
+  const accountAccess = createAccountAccess({ origin, accounts, signInDir, readDefaultPurchaseCap });
+  registerAccountTools(server, accountAccess);
+  registerDiscoveryTools(server, accountAccess);
+  registerFavoriteTools(server, accountAccess);
+  registerReplyTools(server, accountAccess);
+  registerNoticeTools(server, accountAccess);
+  registerAuthoringTools(server, accountAccess);
+  const withCreditEffect = createCreditEffectCoordinator({ origin, effectDir: process.env.TSDM_EFFECT_DIR });
+  registerCheckInTools(server, accountAccess, withCreditEffect);
+  registerPacketTools(server, accountAccess, withCreditEffect);
+  registerMessageTools(server, accountAccess);
+  registerPurchaseTools(server, accountAccess, withCreditEffect);
+  registerSellerAttachmentTools(server, accountAccess, withCreditEffect);
+  registerAttachmentDeliveryTools(server, accountAccess, process.env.TSDM_PRIVATE_ATTACHMENT_RESULTS === '1');
+  await server.connect(new StdioServerTransport());
+} catch {
+  console.error('Could not start TSDM MCP. Check the private account pool and harness approval files.');
+  process.exitCode = 1;
+}

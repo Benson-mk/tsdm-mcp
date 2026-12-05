@@ -1,6 +1,6 @@
 # MCP CI and releases
 
-MCP CI runs for pull requests and pushes to `main`. It installs from the npm lockfile on Node.js 26, packs a tarball, installs that tarball offline in an empty npm project and exercises the installed stdio launcher with the [fictional-forum qualification suite](v1-qualification.md). Successful runs retain `tsdm-mcp-<version>.tgz`, `release.json` and `v1-qualification.json` for 30 days. The manifest records the source commit, archive and report digests, and Node and npm versions.
+MCP CI runs for pull requests and pushes to `main`. It installs from the npm lockfile on Node.js 26, checks strict TypeScript and generated server files, packs a tarball, installs that tarball offline in an empty npm project and exercises the installed stdio launcher with the [fictional-forum qualification suite](v1-qualification.md). Successful runs retain `tsdm-mcp-<version>.tgz`, `release.json` and `v1-qualification.json` for 30 days. The manifest records the source commit, archive and report digests, and Node and npm versions.
 
 ## Preview and qualify
 
@@ -13,11 +13,15 @@ From a clean checkout, reproduce the package checks with Node.js 26, npm, Git an
 
 ```sh
 npm ci --engine-strict --ignore-scripts --no-audit --no-fund
+npm run check
+npm run check:generated
 candidate="$(mktemp -d)"
 version="$(node -p 'require("./package.json").version')"
 npm pack --ignore-scripts --pack-destination "$candidate"
 npm run qualify:v1 -- "$candidate/tsdm-mcp-$version.tgz"
 ```
+
+After changing TypeScript, run `npm run build` and commit the generated `src/stdio.mjs`, `src/reply-tools.mjs` and `src/send-evidence.mjs`. `npm run check:generated` compares them byte for byte with fresh output under `artifacts/build/`. The tarball contains the runnable `.mjs` files and bundled runtime dependencies. See the [strict reply migration notes](ticket-35-reply.md) for the development checks.
 
 The report is written to `artifacts/v1-qualification.json`. Keep release notes and evidence outside the package payload so recording qualification leaves the candidate archive unchanged.
 

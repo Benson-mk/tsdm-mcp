@@ -1,6 +1,6 @@
 import { spawn, execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
@@ -75,8 +75,23 @@ async function installCandidate(archive, directory) {
       metadata.bin?.['tsdm-mcp'] !== 'src/stdio.mjs' || !(await stat(launcher)).isFile()) {
     throw new Error('Installed launcher or package identity mismatch');
   }
+  await verifyArchiveServer(root);
   env.TSDM_QUALIFICATION_LAUNCHER = launcher;
   return join(root, 'node_modules', 'tsdm-sdk');
+}
+
+// Bind the installed server bytes to the clean checkout after checking its generated runtime files.
+async function verifyArchiveServer(packageRoot) {
+  const installed = join(packageRoot, 'src');
+  const entries = (await readdir('src')).filter((name) => name.endsWith('.mjs')).sort();
+  if (!isDeepStrictEqual(entries, (await readdir(installed)).sort())) {
+    throw new Error('Installed server source inventory mismatch');
+  }
+  for (const name of entries) {
+    if (await sha(join(installed, name)) !== await sha(join('src', name))) {
+      throw new Error('Installed server source content mismatch');
+    }
+  }
 }
 
 const isRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -329,6 +344,8 @@ try {
   const installed = await run('npm', ['ci', ...installFlags], { timeout: 180_000 });
   if (installed.code !== 0) {
     report.failures.push('dependency_install_failed');
+  } else if ((await run('npm', ['run', '--silent', 'check:generated'])).code !== 0) {
+    report.failures.push('checkout_generated_check_failed');
   } else {
     const lock = await json('package-lock.json');
     let sdkRoot = 'node_modules/tsdm-sdk';

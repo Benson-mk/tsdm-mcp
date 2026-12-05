@@ -6,9 +6,9 @@ From a clean checkout with Node 26, npm, Git and OpenSSL, run:
 npm run qualify:v1
 ```
 
-The command installs the lockfile with `npm ci`, checks the installed v0.1.2 SDK bundle and runs the candidate's stdio MCP against fictional HTTPS forums on loopback. No forum accounts or credentials are needed. npm needs access to the pinned dependencies or a populated cache. For an offline replay, set `npm_config_offline=true` and point `npm_config_cache` at that cache.
+The command installs the lockfile with `npm ci`, checks the checkout’s generated JavaScript against fresh compiler output, checks the installed v0.1.2 SDK bundle and runs the candidate's stdio MCP against fictional HTTPS forums on loopback. No forum accounts or credentials are needed. npm needs access to the pinned dependencies or a populated cache. For an offline replay, set `npm_config_offline=true` and point `npm_config_cache` at that cache.
 
-To qualify the actual distribution, run `npm run qualify:v1 -- /absolute/path/to/tsdm-mcp-<version>.tgz` from the clean candidate checkout. This installs the tarball offline in an empty npm project, drives the installed `tsdm-mcp` launcher and records the archive SHA-256 in the report. CI uses this mode. See [CI and releases](releases.md) for packing and publication.
+To qualify the actual distribution, run `npm run qualify:v1 -- /absolute/path/to/tsdm-mcp-<version>.tgz` from the clean candidate checkout. This installs the tarball offline in an empty npm project, compares its server `.mjs` inventory and bytes with the checkout, drives the installed `tsdm-mcp` launcher and records the archive SHA-256 in the report. CI uses this mode. See [CI and releases](releases.md) for packing and publication.
 
 Review `artifacts/v1-qualification.json` using the [evidence worksheet](v1-evidence-report.md). The report identifies the commit and tree, installed SDK, fixture and replay hashes, and fictional reset state. Each required case lists safe inputs, the fault point where applicable, expected and observed request order and counts, caller results, and the verdict. Replays record state through ordered forum observations and, where the fixture maintains a separate ledger, state snapshots. Cases that share a fixture retain their chronological order in the ticket evidence.
 

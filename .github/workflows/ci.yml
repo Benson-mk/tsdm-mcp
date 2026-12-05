@@ -59,6 +59,8 @@ jobs:
           candidate="$RUNNER_TEMP/mcp"
           archive="tsdm-mcp-$version.tgz"
           npm ci --engine-strict --ignore-scripts --no-audit --no-fund
+          npm run check
+          npm run check:generated
           mkdir -p "$candidate"
           npm pack --ignore-scripts --pack-destination "$candidate"
           npm run qualify:v1 -- "$candidate/$archive"

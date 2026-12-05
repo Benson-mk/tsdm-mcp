@@ -1,9 +1,12 @@
 import { writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import packageMetadata from '../../package.json' with { type: 'json' };
+
+const checkoutLauncher = fileURLToPath(new URL('../../src/stdio.mjs', import.meta.url));
 
 export async function writePrivateJson(path, data) {
   await writeFile(path, JSON.stringify(data), { mode: 0o600, flag: 'wx' });
@@ -16,7 +19,7 @@ export async function startHarness({ name, pool, approvals, certificate, directo
   const launcher = process.env.TSDM_QUALIFICATION_LAUNCHER;
   const transport = new StdioClientTransport({
     command: launcher ?? process.execPath,
-    args: launcher ? [] : ['src/stdio.mjs'],
+    args: launcher ? [] : [checkoutLauncher],
     env: {
       ...(launcher && { PATH: `${dirname(process.execPath)}:${process.env.PATH ?? ''}` }),
       TSDM_ACCOUNT_POOL: pool,

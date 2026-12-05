@@ -195,6 +195,12 @@ export function createAccountAccess({ origin, accounts, signInDir, readDefaultPu
     recoverSignIn(account, method) {
       return runForApproved(account, (state) => method === 'browser' ? verifyBrowser(state) : verifyOrdinary(state, true));
     },
+    /**
+     * @template Result
+     * @param {string | undefined} account
+     * @param {(options: import('tsdm-sdk').ReplyClientOptions, uid: string, wrongAccount: () => Promise<unknown>) => Result} run
+     * @returns {Result | import('./send-evidence.mjs').AccountBlock | Promise<Awaited<Result> | import('./send-evidence.mjs').AccountBlock>}
+     */
     withVerifiedAccount(account, run) {
       return runForApproved(account, async (state) => {
         const result = await verifyOrdinary(state, false);
