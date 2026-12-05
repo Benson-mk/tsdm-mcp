@@ -1,4 +1,4 @@
-import { containsPrivateValue, privacySafe, writeReplayEvidence } from './replay-evidence.mjs';
+import { containsPrivateValue, privacySafe, writeReplayEvidence } from './replay-evidence.mts';
 import { execFileSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
@@ -126,7 +126,7 @@ finally {
 }
 const observed = { orderedRequests: forum?.requests ?? null, counts: forum ? counts(forum.requests) : null,
   caller: actual, state: seller.snapshot() };
-const files = Object.fromEntries(await Promise.all(['forum.mts', 'harness.mts', 'seller-forum.mts', 'delivery-forum.mts', 'replay-32.mts', 'replay-evidence.mjs']
+const files = Object.fromEntries(await Promise.all(['forum.mts', 'harness.mts', 'seller-forum.mts', 'delivery-forum.mts', 'replay-32.mts', 'replay-evidence.mts']
   .map(async (name) => [name, digest(await readFile(new URL(name, import.meta.url)))])));
 const report = { ticket: 32, candidate: { revision: identity, dirty },
   sdk: { version: sdk.version, integrity: lock.packages['node_modules/tsdm-sdk'].integrity }, fixture: { files, reset },

@@ -1,4 +1,4 @@
-import { containsPrivateValue, writeReplayEvidence } from './replay-evidence.mjs';
+import { containsPrivateValue, writeReplayEvidence } from './replay-evidence.mts';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdtemp, readFile, readdir, rename, rm, stat } from 'node:fs/promises';

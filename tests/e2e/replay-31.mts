@@ -1,4 +1,4 @@
-import { containsPrivateValue, failedEvidence, injectReportCanary, privacySafe, probePrivateReport, writeReplayEvidence } from './replay-evidence.mjs';
+import { containsPrivateValue, failedEvidence, injectReportCanary, privacySafe, probePrivateReport, writeReplayEvidence } from './replay-evidence.mts';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
@@ -53,7 +53,7 @@ const privateResults = { H1: true, H2: true, H3: false };
 const fileEvidence = { byteCount: fixture.file.length, sha256: sha(fixture.file) };
 const initialReport = { ticket: 31, candidate: { revision: git('rev-parse', 'HEAD'), dirty: Boolean(git('status', '--porcelain')) },
   sdk: { version: sdk.version, integrity: lock.packages['node_modules/tsdm-sdk'].integrity },
-  fixture: { files: Object.fromEntries(await Promise.all(['delivery-forum.mts', 'forum.mts', 'harness.mts', 'replay-31.mts', 'replay-evidence.mjs']
+  fixture: { files: Object.fromEntries(await Promise.all(['delivery-forum.mts', 'forum.mts', 'harness.mts', 'replay-31.mts', 'replay-evidence.mts']
     .map(async (name) => [name, await hash(`./${name}`)]))),
     reset: { approvals, privateResults, accessibleTo: 'A', signedInSessions: 0, threadId, postId, attachmentCases, fileEvidence } } };
 const report: typeof initialReport & { cases: Case[]; verdict?: string; setupFailure?: string;

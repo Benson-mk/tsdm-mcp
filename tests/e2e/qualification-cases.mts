@@ -1,16 +1,19 @@
 // Release inventory from #15, #16 and the final review. Every replay case is required.
-const startup = (first, second) => [
+type StartupHarness = 'H1' | 'H2';
+export type ReplaySpec = readonly [ticket: number, fixtureStem: string | null, journey: string, selectors: readonly string[]];
+
+const startup = (first: StartupHarness, second: StartupHarness) => [
   `independent-startup/${first}`, `list-approvals/${first}`, `first-read-as-A/${first}`,
   `independent-startup/${second}`, `list-approvals/${second}`, `first-read-as-A/${second}`,
   'H2-cannot-read-B', 'H2-cannot-read-B-by-uid', 'H1-can-read-B', 'overlap-different-accounts', 'overlap-same-account',
   'third-harness-starts-after-approved-reads', 'third-harness-sees-no-accounts', 'third-harness-cannot-use-A',
   'survivor-finishes-during-peer-shutdown', 'survivor-reads-after-peer-exits',
 ].map((step) => `start-${first}-first/${step}`);
-const scenario = (name, ...steps) => steps.map((step) => `${name}/${step}`);
+const scenario = (name: string, ...steps: string[]) => steps.map((step) => `${name}/${step}`);
 const privacyProbe = 'private-canary-is-rejected-before-source-report-write';
 
-export const replays = [
-  [17, 'forum.mts', 'Account selection and identity', [
+export const replays: readonly ReplaySpec[] = [
+  [17, 'forum', 'Account selection and identity', [
     'stdio-startup-H1', 'discover-tools', 'approved-accounts-only', 'first-spendable-balance', 'fresh-identity-on-reused-session',
     'unverified-identity-stops', 'wrong-uid-stops', 'wrong-uid-attention-stops-new-work-until-recovery',
     'deliberate-ordinary-recovery-after-wrong-uid', 'selection-required', 'unapproved-b-stops', 'stdio-startup-H2',
@@ -43,21 +46,21 @@ export const replays = [
       'H1-continues-on-its-original-session', 'member-completes-browser-sign-in-as-A/H2', 'H2-verifies-its-own-import',
       'H2-new-work-uses-its-own-session', 'launch-unapproved-H3', 'unapproved-harness-receives-no-handoff-or-access'),
   ]],
-  [20, 'discovery-forum.mts', 'Pagination and exact post citation', [
+  [20, 'discovery-forum', 'Pagination and exact post citation', [
     'browse-board-first-page', 'follow-board-page-two', 'start-deliberate-search', 'continue-offered-search-page', 'read-selected-discussion',
     'follow-thread-to-later-posts', 'open-exact-post-citation', 'reject-permalink-redirect-to-other-thread',
     'A-denied-and-B-never-requested', 'same-thread-accessible-when-B-explicitly-selected', 'search-position-stays-with-acting-account',
     'interrupt-page-read-without-harness-receipt', 'restart-without-automatic-reads', 'resume-saved-thread-position-shows-current-content',
     'fresh-read-reports-the-page-the-forum-served', 'resume-saved-search-without-resubmitting',
   ]],
-  [21, 'favorites-forum.mts', 'Save, reopen and inspect favorites', [
+  [21, 'favorites-forum', 'Save, reopen and inspect favorites', [
     'save-board-as-A', 'list-A-board-favorites', 'reopen-board-from-A-favorites', 'save-thread-as-A', 'list-A-thread-favorites',
     'follow-A-thread-favorites-page-two', 'reopen-thread-from-A-favorites', 'already-saved-distinguished-with-zero-save-posts',
     'B-keeps-its-own-record-for-the-same-thread', 'A-board-save-does-not-appear-in-B-list',
     'lost-save-response-leaves-initiating-attempt-uncertain', 'restart-without-repeating-the-save', 'inspect-A-current-favorite-after-restart',
     'B-still-lacks-A-interrupted-favorite', 'reported-absence-requires-a-complete-list', 'partial-list-does-not-establish-absence',
   ]],
-  [22, 'reply-forum.mts', 'Reply outcomes, process death and no resend', [
+  [22, 'reply-forum', 'Reply outcomes, process death and no resend', [
     'published-with-exact-permalink', 'moderation-acknowledged-without-a-public-permalink',
     'forum-refuses-one-dispatched-reply', 'missing-account-stops-before-forum-requests',
     'empty-draft-stops-before-opening-a-form', 'A-denied-with-zero-submissions-and-zero-B-requests', 'B-can-reply-when-deliberately-selected',
@@ -65,26 +68,26 @@ export const replays = [
     'restart-without-automatic-resend', 'read-as-A-finds-matching-text-without-a-receipt',
     'read-as-A-finds-no-match-without-changing-attempt-outcome',
   ]],
-  [23, 'authoring-forum.mts', 'Start threads, quote and edit exact posts', [
+  [23, 'authoring-forum', 'Start threads, quote and edit exact posts', [
     'new-thread-confirms-opening-post', 'new-thread-pending-moderation', 'one-new-thread-submission-refused',
     'new-thread-unknown-after-HTTP-loss', 'quote-exact-B-reply-as-A', 'edit-own-opening-post-by-exact-id',
     'edit-own-reply-by-exact-id', 'A-cannot-edit-B-post', 'accepted-new-thread-MCP-killed-before-receipt',
     'restart-with-zero-automatic-submissions',
   ]],
-  [24, 'notices-forum.mts', 'Unread scans and separate acknowledgement', [
+  [24, 'notices-forum', 'Unread scans and separate acknowledgement', [
     'completed-read-only-window', 'rate-limited-continuation-preserves-rows-and-bound', 'cooldown-blocks-immediate-acknowledgement',
     'harness-reuses-its-bound-to-read-current-state', 'mark-requires-deliberate-confirmation', 'partial-proof-cannot-mark',
     'forum-reports-newer-notices-without-clearing', 'separate-mark-clears-A-including-older-unread',
     'independent-readback-finds-A-cleared', 'independent-readback-finds-B-still-unread',
     'lost-mark-acknowledgement-is-unknown-without-replay', 'fresh-read-shows-current-state-after-unknown-mark',
   ]],
-  [25, 'messages-forum.mts', 'One-to-one PMs and caller knowledge', [
+  [25, 'messages-forum', 'One-to-one PMs and caller knowledge', [
     'list-A-conversations-without-marking', 'opening-requires-separate-confirmation', 'open-marks-only-the-selected-conversation-read',
     'list-observes-the-read-state-change', 'unconfirmed-send-makes-zero-requests', 'refused-form-proves-no-send',
     'one-send-returns-matching-acknowledgement', 'lost-response-leaves-send-unknown', 'restart-with-no-automatic-replay',
     'current-conversation-is-separate-from-send-receipt', 'B-conversation-remains-unread', privacyProbe,
   ]],
-  [26, 'check-in-forum.mts', 'Daily check-in and crash recovery', [
+  [26, 'check-in-forum', 'Daily check-in and crash recovery', [
     'two-harnesses-serialize-A-and-allow-B-to-finish', 'lost-acknowledgement-with-current-attendance',
     'MCP-dies-while-forum-still-processing', 'restart-with-zero-automatic-credit-requests',
     'pending-remote-effect-blocks-competing-A-submission', 'restart-can-inspect-before-forum-settles',
@@ -92,7 +95,7 @@ export const replays = [
     'legacy-attendance-marker-reconciles-without-submitting', 'closed-window-stops-before-submission',
     'malformed-attendance-marker-blocks-dispatch', 'lost-receipt-without-attendance-remains-unknown',
   ]],
-  [27, 'packets-forum.mts', 'Daily, thread and supplied award packets', [
+  [27, 'packets-forum', 'Daily, thread and supplied award packets', [
     'daily-claim-then-queued-harness-sees-no-offer', 'reply-gated-packet-does-not-post',
     'lost-thread-claim-response-observes-original-shares', 'restart-does-not-claim-again',
     'fresh-thread-inspection-observes-prior-claim', 'deliberate-thread-retry-after-restart-does-not-submit', 'B-has-its-own-unclaimed-state', 'award-page-arrival-is-not-a-credit-award',
@@ -100,7 +103,7 @@ export const replays = [
     'pending-award-is-distinct-from-the-requested-claim', 'same-thread-different-award-link-does-not-reconcile',
     'unknown-award-does-not-dispatch-again',
   ]],
-  [28, 'paid-thread-forum.mjs', 'Spendable balance, quotes and caps', [
+  [28, 'paid-thread-forum', 'Spendable balance, quotes and caps', [
     'existing-access-without-either-cap', 'exact-paid-thread-shortfall-uses-A-wallet-only', 'real-empty-history-leaves-currency-unresolved',
     'H1-observes-user-set-default', 'H2-observes-same-default-without-restart', 'agent-has-no-cap-mutation-tool',
     'higher-one-time-cap-passes-at-equality', 'H2-still-uses-saved-default-after-override', 'user-change-is-visible-to-existing-harness',
@@ -117,14 +120,14 @@ export const replays = [
     'lost-payment-response-without-access-retains-marker', 'wire-acknowledgement-with-failed-sdk-readback-remains-unknown',
     'existing-opening-access-does-not-clear-a-different-pending-payment',
   ]],
-  [30, 'seller-forum.mts', 'Seller payment, competition and restart', [
+  [30, 'seller-forum', 'Seller payment, competition and restart', [
     'existing-access-skips-payment', 'unacceptable-currency-stops', 'missing-terms-stop', 'changed-offer-stops-before-payment',
     'competing-harnesses-pay-once-after-equal-cap', 'H2-uses-default-on-different-target',
     'lost-payment-reply-preserves-unknown-acknowledgement', 'restart-does-not-repeat-payment', 'new-session-inspects-original-buyer-access',
     'insufficient-spendable-tsb-stops', 'lost-response-and-readback-leave-exact-purchase-pending',
     'different-attachment-does-not-inherit-pending-purchase-access', 'exact-pending-purchase-access-reconciles-without-paying',
   ]],
-  [31, 'delivery-forum.mts', 'Attachment delivery, charge stop and requester privacy', [
+  [31, 'delivery-forum', 'Attachment delivery, charge stop and requester privacy', [
     'complete-binary-file-reaches-original-harness', 'partial-retrieval-keeps-verified-access-and-no-bytes',
     'unquoted-download-credit-sends-zero-charges', 'H1-private-result-contains-its-intact-signed-URL',
     'H2-sharing-A-receives-only-its-own-signed-URL', 'harness-without-private-channel-gets-safe-source-post',

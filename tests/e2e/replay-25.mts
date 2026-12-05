@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { containsPrivateValue, failedEvidence, injectReportCanary, probePrivateReport, writeReplayEvidence } from './replay-evidence.mjs';
+import { containsPrivateValue, failedEvidence, injectReportCanary, probePrivateReport, writeReplayEvidence } from './replay-evidence.mts';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
