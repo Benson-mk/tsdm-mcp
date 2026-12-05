@@ -4,22 +4,30 @@ import { existsSync, readFileSync } from "node:fs";
 const [manifestPath, mode, ...extra] = process.argv.slice(2);
 if (!manifestPath || (mode && mode !== "--preview") || extra.length) {
   throw new Error(
-    "Usage: node scripts/prepare-release-notes.mjs <release.json> [--preview]",
+    "Usage: node scripts/prepare-release-notes.mts <release.json> [--preview]",
   );
 }
-const { tag, sourceCommit, assetUrl, sha256 } = JSON.parse(
-  readFileSync(manifestPath, "utf8"),
-);
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+const manifest: unknown = JSON.parse(readFileSync(manifestPath, "utf8"));
 const stableTag = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
-if (!stableTag.test(tag) || !/^[0-9a-f]{40}$/.test(sourceCommit) || !/^[0-9a-f]{64}$/.test(sha256)) {
+if (
+  !isRecord(manifest) ||
+  typeof manifest.tag !== "string" || !stableTag.test(manifest.tag) ||
+  typeof manifest.sourceCommit !== "string" || !/^[0-9a-f]{40}$/.test(manifest.sourceCommit) ||
+  typeof manifest.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(manifest.sha256)
+) {
   throw new Error("Expected a stable release tag, full source commit, and SHA-256");
 }
 
+const { tag, sourceCommit, assetUrl, sha256 } = manifest;
 const version = tag.slice(1);
 const assetPath = `/releases/download/${tag}/tsdm-mcp-${version}.tgz`;
-const download = new URL(assetUrl);
+const download = typeof assetUrl === "string" ? URL.parse(assetUrl) : null;
 if (
-  download.protocol !== "https:" || !download.pathname.endsWith(assetPath) ||
+  typeof assetUrl !== "string" || !download || download.protocol !== "https:" || !download.pathname.endsWith(assetPath) ||
   download.search || download.hash || download.username || download.password
 ) {
   throw new Error("Expected the versioned MCP release asset URL");
@@ -40,7 +48,7 @@ if (!qualified && mode !== "--preview") {
   throw new Error(`Record release qualification for ${sha256} in ${qualificationPath}`);
 }
 
-const git = (...args) =>
+const git = (...args: string[]) =>
   execFileSync("git", args, { encoding: "utf8" }).trim();
 const priorTags = git("tag", "--merged", sourceCommit, "--list", "v*")
   .split("\n")
@@ -54,11 +62,19 @@ const previousTag = priorTags.length
   : null;
 const range = previousTag ? `${previousTag}..${sourceCommit}` : sourceCommit;
 const log = git("log", "--no-merges", "--reverse", "--format=%H%x09%s", range);
-const { changelog } = JSON.parse(readFileSync(".github/release.yml", "utf8"));
-const categories = changelog.categories.map((category) => ({
-  ...category,
-  entries: [],
-}));
+const config: unknown = JSON.parse(readFileSync(".github/release.yml", "utf8"));
+if (!isRecord(config) || !isRecord(config.changelog) || !Array.isArray(config.changelog.categories)) {
+  throw new Error("Expected release categories in .github/release.yml");
+}
+
+type ReleaseCategory = { title: string; labels: string[]; entries: string[] };
+const categories = config.changelog.categories.map((category: unknown): ReleaseCategory => {
+  if (!isRecord(category) || typeof category.title !== "string" || !Array.isArray(category.labels) ||
+    !category.labels.every((label: unknown) => typeof label === "string")) {
+    throw new Error("Expected a title and string labels for each release category");
+  }
+  return { title: category.title, labels: category.labels, entries: [] };
+});
 const fallback = categories.find((category) => category.labels.includes("*"));
 if (!fallback) throw new Error("Release categories need a catch-all '*' category");
 
@@ -72,9 +88,8 @@ for (const line of log ? log.split("\n") : []) {
   const sha = line.slice(0, separator);
   const subject = line.slice(separator + 1);
   const type = subject.match(/^([a-z]+)(?:\([^)]*\))?!?: /)?.[1];
-  const category = categories.find(({ labels: keys }) =>
-    keys.includes(labels.get(type)),
-  );
+  const label = type === undefined ? undefined : labels.get(type);
+  const category = label === undefined ? undefined : categories.find(({ labels: keys }) => keys.includes(label));
   const escaped = subject.replace(/[\\`*_{}[\]<>]/g, "\\$&");
   (category ?? fallback).entries.push(
     `- ${escaped} ([${sha.slice(0, 7)}](${repository}/commit/${sha}))`,
