@@ -1,0 +1,151 @@
+import { createHash } from 'node:crypto';
+import { mkdirSync, lstatSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { isAbsolute, join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { setTimeout as wait } from 'node:timers/promises';
+import type { RequestHandlerExtra } from '@modelcontextprotocol/sdk/shared/protocol.js';
+import type { ServerNotification, ServerRequest } from '@modelcontextprotocol/sdk/types.js';
+import type { NoticeClientOptions, NoticeRequest } from 'tsdm-sdk';
+import { z } from 'zod';
+import type { AccountBlock, VerifiedAccountAccess } from './send-evidence.mjs';
+
+// Keep the v0.1.0 payload keys. Missing day and packet identifiers remain inconclusive.
+const targetId = z.string().regex(/^[1-9]\d*$/);
+const observedId = z.string().min(1);
+const markerSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('check-in'), dayStart: z.number().optional() }),
+  z.object({ kind: z.literal('daily-packet'), day: z.string().optional() }),
+  z.object({ kind: z.literal('thread-packet'), threadId: targetId, packetId: observedId.optional() }),
+  z.object({ kind: z.literal('award-packet'), threadId: targetId, linkHash: z.string().regex(/^[a-f0-9]{64}$/) }),
+  z.object({ kind: z.literal('paid-thread-purchase'), threadId: targetId, postId: observedId }),
+  z.object({ kind: z.literal('seller-attachment'), threadId: targetId, attachmentId: targetId }),
+]);
+
+export type CreditEffectMarker = z.infer<typeof markerSchema>;
+export type CreditAccountAccess = VerifiedAccountAccess & { list(): { account: string; uid: string }[] };
+type CreditRequest = Pick<RequestHandlerExtra<ServerRequest, ServerNotification>, 'signal' | '_meta' | 'sendNotification'>;
+type PendingObservation = { settled?: boolean; result: AccountBlock };
+export interface CreditEffectGuard {
+  transport(marker: CreditEffectMarker): NoticeClientOptions['transport'];
+  readonly dispatched: boolean;
+  settle(): void;
+}
+
+function privateDirectory(path: string) {
+  if (!isAbsolute(path)) throw new Error('An absolute effect directory is required.');
+  mkdirSync(path, { recursive: true, mode: 0o700 });
+  const directory = lstatSync(path);
+  if (!directory.isDirectory() || directory.uid !== process.getuid?.() || (directory.mode & 0o077)) {
+    throw new Error('The effect directory must be private and owned by the launching user.');
+  }
+}
+
+function openPending(path: string) {
+  const db = new DatabaseSync(path);
+  try {
+    db.exec('CREATE TABLE IF NOT EXISTS pending (slot INTEGER PRIMARY KEY CHECK (slot = 1), effect TEXT NOT NULL)');
+    return db;
+  } catch (error) {
+    db.close();
+    throw error;
+  }
+}
+
+async function lockAccount(db: DatabaseSync, { signal, _meta, sendNotification }: CreditRequest) {
+  const progressToken = _meta?.progressToken;
+  let notified = false;
+  while (!signal?.aborted) {
+    try {
+      db.exec('BEGIN IMMEDIATE');
+      return;
+    } catch (error) {
+      if (!(error instanceof Error) || !('errcode' in error) || error.errcode !== 5) throw error;
+      if (progressToken !== undefined && !notified) {
+        notified = true;
+        void sendNotification({ method: 'notifications/progress', params: {
+          progressToken, progress: 0, message: 'Waiting for account credit coordination',
+        } }).catch(() => {});
+      }
+      await wait(30, undefined, { signal });
+    }
+  }
+  throw new Error('Credit effect cancelled while waiting.');
+}
+
+export function createCreditEffectCoordinator({ origin, effectDir }: { origin?: string; effectDir?: string }) {
+  return async function withCreditEffect(
+    accountAccess: CreditAccountAccess,
+    { account, request, onPending }: {
+      account: string | undefined;
+      request: CreditRequest;
+      onPending?(options: NoticeClientOptions, uid: string, marker: CreditEffectMarker): Promise<PendingObservation | undefined>;
+    },
+    run: (options: NoticeClientOptions, uid: string, guard: CreditEffectGuard) => Promise<AccountBlock>,
+  ): Promise<AccountBlock> {
+    const { signal } = request;
+    const approved = accountAccess.list().find((entry) => entry.account === account);
+    if (!approved) return accountAccess.withVerifiedAccount(account, () => ({ status: 'identity_unverified', account }));
+    const { uid } = approved;
+    let lock: DatabaseSync | undefined;
+    let pending: DatabaseSync | undefined;
+    let dispatched = false;
+    let kind: CreditEffectMarker['kind'] | undefined;
+    try {
+      const directory = effectDir ?? join(homedir(), '.tsdm-mcp', 'effects');
+      privateDirectory(directory);
+      const key = createHash('sha256').update(`${origin}\0${uid}`).digest('hex');
+      lock = new DatabaseSync(join(directory, `${key}.lock.sqlite`));
+      await lockAccount(lock, request);
+      const slot = pending = openPending(join(directory, `${key}.pending.sqlite`));
+      const current = slot.prepare('SELECT effect FROM pending WHERE slot = 1').get();
+      const clear = () => slot.prepare('DELETE FROM pending WHERE slot = 1').run();
+      if (signal?.aborted) return { status: 'not_dispatched', account, uid };
+      return await accountAccess.withVerifiedAccount(account, async (options, verifiedUid, reportWrongAccount) => {
+        if (verifiedUid !== uid) {
+          const failure = await reportWrongAccount();
+          return { status: 'wrong_account', ...(typeof failure === 'object' && failure), dispatch: 'not_dispatched' };
+        }
+        if (current) {
+          if (typeof current.effect !== 'string') throw new Error('Invalid credit effect payload.');
+          const marker = markerSchema.parse(JSON.parse(current.effect));
+          const observation = await onPending?.({ ...options, transport: { request(url: string, request: NoticeRequest) {
+            if (request.method === 'POST' || request.effect === true) throw new Error('A previous credit effect remains pending.');
+            return options.transport.request(url, request);
+          } } }, uid, marker);
+          if (observation?.settled === true) clear();
+          return observation?.result ?? { status: 'unknown', account, uid, pendingEffect: marker.kind };
+        }
+        const guard: CreditEffectGuard = {
+          transport(marker) {
+            return { async request(url: string, request: NoticeRequest) {
+              if (signal?.aborted) throw new Error('Credit effect cancelled.');
+              if (request.method === 'POST' || request.effect === true) {
+                if (dispatched) throw new Error('Credit effect was already dispatched.');
+                kind = marker.kind;
+                // The committed marker outlives the lock and always precedes possible dispatch.
+                slot.prepare('INSERT INTO pending VALUES (1, ?)').run(JSON.stringify(marker));
+                dispatched = true;
+              }
+              return options.transport.request(url, request);
+            } };
+          },
+          get dispatched() { return dispatched; },
+          settle() {
+            if (dispatched) clear();
+          },
+        };
+        return run(options, uid, guard);
+      });
+    } catch {
+      return dispatched ? { status: 'unknown', account, uid, pendingEffect: kind }
+        : { status: signal?.aborted ? 'not_dispatched' : 'coordination_unavailable', account, uid };
+    } finally {
+      pending?.close();
+      // Closing the connection releases the transaction on every local exit path.
+      lock?.close();
+    }
+  };
+}
+
+export type WithCreditEffect = ReturnType<typeof createCreditEffectCoordinator>;

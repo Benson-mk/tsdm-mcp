@@ -1,35 +1,19 @@
+import type { CreditAccountAccess, WithCreditEffect } from './credit-effects.mjs';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import type { RequestHandlerExtra } from '@modelcontextprotocol/sdk/shared/protocol.js';
-import type { CallToolResult, ServerRequest, ServerNotification } from '@modelcontextprotocol/sdk/types.js';
+import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { createMediaClient, type PaidAttachmentPurchaseResult, type MediaClientOptions, type PaidAttachmentTarget, type ReplyClientOptions } from 'tsdm-sdk';
 import { z } from 'zod';
 import { createForumMediaOptions } from './media-transport.mjs';
 import { oneTimeCapInput, purchaseQuote, readSpendableTsb, resolvePurchaseCap, stopForQuote,
   type PurchaseCap, type PurchaseQuote } from './purchase-policy.mjs';
-import { sendAnnotations, type AccountBlock, type VerifiedAccountAccess } from './send-evidence.mjs';
+import { sendAnnotations, type AccountBlock } from './send-evidence.mjs';
 import type { createAccountAccess } from './forum-session.mjs';
 
 const id = z.string().regex(/^[1-9]\d*$/);
 const selection = { account: z.string().optional().describe('Select an approved buyer explicitly.'), threadId: id, attachmentId: id };
 const successes = new Set(['purchased', 'already_accessible', 'access_verified', 'locked']);
 const kind = 'seller-attachment';
-type SellerAccountAccess = VerifiedAccountAccess & Pick<ReturnType<typeof createAccountAccess>, 'readDefaultPurchaseCap' | 'list'>;
-type CreditRequest = RequestHandlerExtra<ServerRequest, ServerNotification>;
-type CreditGuard = {
-  transport(marker: PaidAttachmentTarget & { kind: typeof kind }): ReplyClientOptions['transport'];
-  readonly dispatched: boolean;
-  settle(): void;
-};
-type PendingEffect = { kind: string; threadId?: string; attachmentId?: string };
-type WithSellerCreditEffect = (
-  accountAccess: SellerAccountAccess,
-  effect: {
-    account: string | undefined;
-    request: CreditRequest;
-    onPending(options: ReplyClientOptions, uid: string, marker: PendingEffect): Promise<{ settled?: true; result: AccountBlock }>;
-  },
-  run: (options: ReplyClientOptions, uid: string, guard: CreditGuard) => Promise<AccountBlock>,
-) => Promise<AccountBlock>;
+type SellerAccountAccess = CreditAccountAccess & Pick<ReturnType<typeof createAccountAccess>, 'readDefaultPurchaseCap'>;
 type Attempt = Extract<PaidAttachmentPurchaseResult, { kind: 'purchase-attempted' }>;
 const sellerMediaOptions: (options: ReplyClientOptions, transport?: ReplyClientOptions['transport']) => MediaClientOptions =
   createForumMediaOptions;
@@ -54,7 +38,7 @@ async function inspect(options: ReplyClientOptions, target: PaidAttachmentTarget
   return createMediaClient(sellerMediaOptions(options)).preparePaidAttachmentPurchase(target);
 }
 
-export function registerSellerAttachmentTools(server: McpServer, accountAccess: SellerAccountAccess, withCreditEffect: WithSellerCreditEffect) {
+export function registerSellerAttachmentTools(server: McpServer, accountAccess: SellerAccountAccess, withCreditEffect: WithCreditEffect) {
   server.registerTool('inspect_seller_attachment_access', {
     description: 'Inspect the exact attachment as the selected account without paying or downloading.',
     annotations: { readOnlyHint: true, openWorldHint: true },

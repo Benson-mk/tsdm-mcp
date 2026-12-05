@@ -1,9 +1,8 @@
-import type { McpServer, ToolCallback } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
-import type { TradeClientOptions } from 'tsdm-sdk';
-import type { VerifiedAccountAccess } from './send-evidence.mjs';
+import type { CreditAccountAccess, WithCreditEffect } from './credit-effects.mjs';
 import { z } from 'zod';
-import { assessPaidThread, buyPaidThread, observePendingPaidThread, type PaidThreadGuard, type PendingCreditEffect } from './paid-thread-purchase.mjs';
+import { assessPaidThread, buyPaidThread, observePendingPaidThread } from './paid-thread-purchase.mjs';
 import { oneTimeCapInput, resolvePurchaseCap, type PurchaseCapReader } from './purchase-policy.mjs';
 
 const paidThreadInput = {
@@ -12,15 +11,8 @@ const paidThreadInput = {
   oneTimeCap: oneTimeCapInput,
 };
 
-type AccountAccess = VerifiedAccountAccess & PurchaseCapReader;
+type AccountAccess = CreditAccountAccess & PurchaseCapReader;
 type Result = Record<string, unknown> & { status: string };
-type Request = Parameters<ToolCallback<typeof paidThreadInput>>[1];
-type WithCreditEffect = (
-  accountAccess: AccountAccess,
-  config: { account: string | undefined; request: Request;
-    onPending: (options: TradeClientOptions, uid: string, marker: PendingCreditEffect) => Promise<{ result: Result; settled?: boolean }> },
-  run: (options: TradeClientOptions, uid: string, guard: PaidThreadGuard) => Promise<Result>,
-) => Promise<Result>;
 
 function toolResult(result: Result, successful: string[]): CallToolResult {
   return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result,

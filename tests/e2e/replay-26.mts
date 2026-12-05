@@ -4,50 +4,71 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { startForum } from './forum.mjs';
+import type { RequestOptions } from '@modelcontextprotocol/sdk/shared/protocol.js';
+import { startForum, type ForumRequest } from './forum.mjs';
 import { observeCreditContention, observeToolResult, startHarness, writePrivateJson } from './harness.mjs';
-import { createCheckInFixture } from './check-in-forum.mjs';
+import { createCheckInFixture, seedLegacyAttendance } from './check-in-forum.mts';
+import sdk from '../../node_modules/tsdm-sdk/package.json' with { type: 'json' };
+import lock from '../../package-lock.json' with { type: 'json' };
+
+type Harness = Awaited<ReturnType<typeof startHarness>>;
+type HarnessName = 'H1' | 'H2' | 'H1-restart';
+type Actor = 'A' | 'B' | 'guest';
+type Account = Exclude<Actor, 'guest'>;
+type Facts = Record<string, unknown>;
+type Caller = Facts;
+type Observation = { orderedRequests: ForumRequest[]; counts: ReturnType<typeof counts>; harnessResult: Caller };
+type Case = { id: string; harness: HarnessName | HarnessName[]; input: Facts; faultPoint: string | null;
+  expected: Observation; observed: Observation; verdict: 'pass' | 'fail' };
 
 const reportPath = 'artifacts/ticket-26.json';
-const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
-const hash = async (path) => createHash('sha256').update(await readFile(new URL(path, import.meta.url))).digest('hex');
-const sdk = JSON.parse(await readFile('node_modules/tsdm-sdk/package.json', 'utf8'));
-const lock = JSON.parse(await readFile('package-lock.json', 'utf8'));
+const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8' }).trim();
+const hash = async (path: string) => createHash('sha256').update(await readFile(new URL(path, import.meta.url))).digest('hex');
 const directory = await mkdtemp(join(tmpdir(), 'tsdm-mcp-check-in-'));
 const effectDir = join(directory, 'effects');
 const fixture = createCheckInFixture();
 let day = 1796342400;
 const approvals = { H1: ['A', 'B'], H2: ['A'], 'H1-restart': ['A', 'B'] };
-const report = { ticket: 26, candidate: { revision: git('rev-parse', 'HEAD'), dirty: Boolean(git('status', '--porcelain')) },
+const cases: Case[] = [];
+const initialReport = { ticket: 26, candidate: { revision: git('rev-parse', 'HEAD'), dirty: Boolean(git('status', '--porcelain')) },
   sdk: { version: sdk.version, integrity: lock.packages['node_modules/tsdm-sdk'].integrity },
-  fixture: { sha256: await hash('./check-in-forum.mjs'), sharedForumSha256: await hash('./forum.mjs'),
-    reset: { accounts: { A: '101', B: '202' }, approvals, dayStart: day, attendance: [], pendingEffects: 0 } }, cases: [] };
-const harnesses = new Map();
-let forum;
-let pool;
-const req = (operation, actor, facts = {}) => ({ operation,
+  fixture: { files: Object.fromEntries(await Promise.all(['replay-26.mts', 'check-in-forum.mts', 'forum.mjs', 'harness.mjs']
+    .map(async (name) => [name, await hash(`./${name}`)]))),
+    reset: { accounts: { A: '101', B: '202' }, approvals, dayStart: day, attendance: [], pendingEffects: 0 } } };
+type Snapshot = ReturnType<typeof fixture.snapshot>;
+const report: typeof initialReport & { cases: Case[]; verdict?: string; setupFailure?: string;
+  unexpectedStderr?: HarnessName[];
+  fixture: { finalAttendance?: Snapshot; expectedAttendance?: Snapshot };
+} = { ...initialReport, cases };
+const harnesses = new Map<HarnessName, Harness>();
+let forum: Awaited<ReturnType<typeof startForum>> | undefined;
+let pool: string;
+const req = (operation: string, actor: Actor, facts: Facts = {}): ForumRequest => ({ operation,
   method: ['login-submit', 'check-in-submit'].includes(operation) ? 'POST' : 'GET', actor, ...facts });
-const status = (actor) => req('status', actor, { identity: actor });
-const login = (actor) => [status('guest'), req('login-form', 'guest'), req('login-submit', actor), status(actor)];
-const read = (actor, checked, open = true) => req('attendance', actor, { dayStart: day, checked, open });
-const post = (actor, outcome = 'acknowledged') => req('check-in-submit', actor, { dayStart: day, outcome, choiceMatches: true });
-const counts = (requests) => ({ total: requests.length,
+const status = (actor: Actor) => req('status', actor, { identity: actor });
+const login = (actor: Account) => [status('guest'), req('login-form', 'guest'), req('login-submit', actor), status(actor)];
+const read = (actor: Account, checked: boolean, open = true) => req('attendance', actor, { dayStart: day, checked, open });
+const post = (actor: Account, outcome = 'acknowledged') => req('check-in-submit', actor, { dayStart: day, outcome, choiceMatches: true });
+const counts = (requests: ForumRequest[]) => ({ total: requests.length,
   checkIns: requests.filter(({ operation }) => operation === 'check-in-submit').length,
   asA: requests.filter(({ actor }) => actor === 'A').length,
   asB: requests.filter(({ actor }) => actor === 'B').length,
   packetSubmissions: requests.filter(({ operation }) => operation === 'packet-submit').length,
   unexpected: requests.filter(({ operation }) => ['unexpected', 'fixture-error', 'check-in-invalid'].includes(operation)).length });
-const data = (status, account, evidence = {}) => ({ status, account, uid: account === 'A' ? '101' : '202', ...evidence });
-const attendance = (checkedToday, canCheckIn = !checkedToday) => ({ checkedToday, canCheckIn, dayStart: day });
-const result = (data, isError = false) => ({ outcome: 'tool-result', isError, data });
-async function launch(name) {
+const data = (status: string, account: Account, evidence: Facts = {}) => ({ status, account, uid: account === 'A' ? '101' : '202', ...evidence });
+const attendance = (checkedToday: boolean, canCheckIn = !checkedToday) => ({ checkedToday, canCheckIn, dayStart: day });
+const result = (data: Facts, isError = false) => ({ outcome: 'tool-result', isError, data });
+async function launch(name: HarnessName) {
+  if (!forum) throw new Error('Fictional forum has not started');
   const harness = await startHarness({ name, directory, pool, approvals: approvals[name], certificate: forum.certificate, effectDir });
   harnesses.set(name, harness);
   return harness;
 }
-const send = (harness, account, expected, isError, options) => harness.call('check_in_daily', { account }, options).then((value) => observeToolResult(value, expected, isError));
-const inspect = (harness, account, expected) => harness.call('read_daily_attendance', { account }).then((value) => observeToolResult(value, expected));
-async function check(id, harness, input, trace, callerResult, operate, faultPoint = null) {
+const send = (harness: Harness, account: Account, expected: Facts, isError?: boolean, options?: RequestOptions) => harness.call('check_in_daily', { account }, options).then((value) => observeToolResult(value, expected, isError));
+const inspect = (harness: Harness, account: Account, expected: Facts) => harness.call('read_daily_attendance', { account }).then((value) => observeToolResult(value, expected));
+async function check(id: string, harness: HarnessName | HarnessName[], input: Facts, trace: ForumRequest[],
+  callerResult: Caller, operate: () => Promise<Caller>, faultPoint: string | null = null) {
+  if (!forum) throw new Error('Fictional forum has not started');
   const start = forum.requests.length;
   let harnessResult;
   try { harnessResult = await operate(); } catch { harnessResult = { outcome: 'harness-call-failed' }; }
@@ -56,7 +77,7 @@ async function check(id, harness, input, trace, callerResult, operate, faultPoin
   const observed = { orderedRequests: actual, counts: counts(actual), harnessResult };
   report.cases.push({ id, harness, input, faultPoint, expected, observed, verdict: isDeepStrictEqual(expected, observed) ? 'pass' : 'fail' });
 }
-const checkpoint = (gate, caller) => Promise.race([gate.arrived.then(() => true), caller.then(() => false)]);
+const checkpoint = (gate: { arrived: Promise<void> }, caller: Promise<unknown>) => Promise.race([gate.arrived.then(() => true), caller.then(() => false)]);
 
 try {
   forum = await startForum(directory, { handleRoute: fixture.handleRoute });
@@ -91,12 +112,13 @@ try {
 
   day = fixture.nextDay();
   const aborted = { outcome: 'connection-lost', status: 'unknown', receiptReceived: false };
-  let remote;
+  let remote: ReturnType<typeof fixture.plan> | undefined;
   await check('MCP-dies-while-forum-still-processing', 'H1', { account: 'A' }, [status('A'), read('A', false), post('A', 'crash-before-completion')],
     aborted, async () => {
-      remote = fixture.plan('A', 'crash-before-completion');
+      const gate = remote = fixture.plan('A', 'crash-before-completion');
       const caller = h1.call('check_in_daily', { account: 'A' }).then(() => ({ outcome: 'unexpected-tool-result' }), () => aborted);
-      if (!await checkpoint(remote, caller)) return { outcome: 'no-dispatch' };
+      if (!await checkpoint(gate, caller)) return { outcome: 'no-dispatch' };
+      if (h1.pid === null) return { outcome: 'missing-process' };
       process.kill(h1.pid, 'SIGKILL');
       await h1.exited;
       return caller;
@@ -106,6 +128,7 @@ try {
     return { outcome: 'connected' };
   });
   const h1r = harnesses.get('H1-restart');
+  if (!h1r) throw new Error('Restarted harness is missing');
   const unknown = data('unknown', 'A', { pendingEffect: 'check-in' });
   await check('pending-remote-effect-blocks-competing-A-submission', 'H2', { account: 'A' }, [status('A'), read('A', false)], result(unknown, true),
     () => send(h2, 'A', unknown, true));
@@ -113,7 +136,7 @@ try {
   await check('restart-can-inspect-before-forum-settles', 'H1', { account: 'A' }, [...login('A'), read('A', false)], result(absent),
     () => inspect(h1r, 'A', absent));
   if (remote) remote.release();
-  if (remote && report.cases.find(({ id }) => id === 'MCP-dies-while-forum-still-processing').verdict === 'pass') await remote.completed;
+  if (remote && report.cases.find(({ id }) => id === 'MCP-dies-while-forum-still-processing')?.verdict === 'pass') await remote.completed;
   const known = data('attendance-observed', 'A', { attendance: attendance(true) });
   await check('reconcile-under-original-account-without-resending', 'H2', { account: 'A' }, [status('A'), read('A', true)], result(known),
     () => send(h2, 'A', known));
@@ -121,11 +144,19 @@ try {
   await check('subsequent-deliberate-check-finds-prior-attendance', 'H1', { account: 'A' }, [status('A'), read('A', true)], result(priorAfter),
     () => send(h1r, 'A', priorAfter));
 
+  seedLegacyAttendance(effectDir, forum.origin, '101', '{"kind":"check-in","dayStart":1796515200}');
+  await check('legacy-attendance-marker-reconciles-without-submitting', 'H1', { account: 'A' }, [status('A'), read('A', true)],
+    result(known), () => send(h1r, 'A', known));
+
   day = fixture.nextDay();
   fixture.setClosed('B');
   const unavailable = data('closed', 'B', { attendance: attendance(false, false) });
   await check('closed-window-stops-before-submission', 'H1', { account: 'B' }, [...login('B'), read('B', false, false)], result(unavailable, true),
     () => send(h1r, 'B', unavailable, true));
+  seedLegacyAttendance(effectDir, forum.origin, '202', '{"kind":"check-in","dayStart":"1796601600"}');
+  const corrupt = data('coordination_unavailable', 'B');
+  await check('malformed-attendance-marker-blocks-dispatch', 'H1', { account: 'B' }, [status('B')],
+    result(corrupt, true), () => send(h1r, 'B', corrupt, true));
   fixture.plan('A', 'dropped-without-attendance');
   await check('lost-receipt-without-attendance-remains-unknown', 'H1', { account: 'A' },
     [status('A'), read('A', false), post('A', 'dropped-without-attendance'), read('A', false)], result(unknown, true),
@@ -143,7 +174,7 @@ try {
 }
 report.fixture.expectedAttendance = [{ actor: 'B', dayStart: 1796342400 }, { actor: 'A', dayStart: 1796342400 },
   { actor: 'A', dayStart: 1796428800 }, { actor: 'A', dayStart: 1796515200 }];
-report.verdict = report.cases.length === 10 && !report.setupFailure && !report.unexpectedStderr &&
+report.verdict = report.cases.length === 12 && !report.setupFailure && !report.unexpectedStderr &&
   isDeepStrictEqual(report.fixture.finalAttendance, report.fixture.expectedAttendance) && report.cases.every(({ verdict }) => verdict === 'pass') ? 'pass' : 'fail';
 await mkdir('artifacts', { recursive: true });
 await writeFile(reportPath, `${JSON.stringify(report, null, 2)}\n`);

@@ -7,7 +7,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { startForum, type ForumRequest } from './forum.mjs';
 import { observeCreditContention, observeToolResult, startHarness, writePrivateJson } from './harness.mjs';
 import { createPaidThreadFixture, targets, type TargetId, isBuyer, type Buyer, type PaymentOutcome } from './paid-thread-forum.mts';
-import { createCheckInFixture } from './check-in-forum.mjs';
+import { createCheckInFixture } from './check-in-forum.mts';
 import sdk from '../../node_modules/tsdm-sdk/package.json' with { type: 'json' };
 import lock from '../../package-lock.json' with { type: 'json' };
 
@@ -33,7 +33,7 @@ const savedCaps = { A: 10, B: 10 };
 const cases: ReplayCase[] = [];
 const report = { ticket: 29, candidate: { revision: git('rev-parse', 'HEAD'), dirty: Boolean(git('status', '--porcelain')) },
   sdk: { version: sdk.version, integrity: lock.packages['node_modules/tsdm-sdk'].integrity },
-  fixture: { files: Object.fromEntries(await Promise.all(['paid-thread-forum.mts', 'check-in-forum.mjs', 'forum.mjs', 'harness.mjs']
+  fixture: { files: Object.fromEntries(await Promise.all(['paid-thread-forum.mts', 'check-in-forum.mts', 'forum.mjs', 'harness.mjs']
     .map(async (file: string) => [file, await hash(file)]))), reset: { accounts: { A: '101', B: '202' }, approvals, savedCaps, targets } }, cases };
 const buy = 'buy_paid_thread';
 const read = 'assess_paid_thread_purchase';

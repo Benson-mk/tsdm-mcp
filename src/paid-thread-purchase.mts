@@ -1,4 +1,5 @@
 import { createActivityClient, createTradeClient, type PaidThread, type PaidThreadForm, type TradeClientOptions } from 'tsdm-sdk';
+import type { CreditEffectGuard, CreditEffectMarker } from './credit-effects.mjs';
 import { purchaseQuote, readSpendableTsb, stopForQuote, type PurchaseCap, type PurchaseQuote } from './purchase-policy.mjs';
 
 type Opening = Pick<PaidThread, 'threadId' | 'postId'>;
@@ -10,12 +11,6 @@ type Assessment =
   | { result: { status: AssessmentStop } & AssessmentDetails; form?: never }
   | { result: { status: 'already_accessible'; postId: string } | { status: 'cap_configuration_unavailable' }
       | { status: 'terms_unavailable'; quote: null; effectiveCap: PurchaseCap | null }; form?: never };
-export type PendingCreditEffect = { kind: string; threadId?: string; postId?: string };
-export interface PaidThreadGuard {
-  transport(marker: Opening & { kind: 'paid-thread-purchase' }): TradeClientOptions['transport'];
-  readonly dispatched: boolean;
-  settle(): void;
-}
 
 type PaymentAcknowledgement = 'not_submitted' | 'confirmed' | 'already_accessible' | 'refused' | 'unknown';
 type PaymentEvidence = { paymentAcknowledgement: PaymentAcknowledgement; verifiedAccess: boolean | null; actualDebitTsb: null };
@@ -112,7 +107,7 @@ async function observePurchasedOpening(client: ReturnType<typeof createTradeClie
 }
 
 export async function observePendingPaidThread(
-  options: TradeClientOptions, uid: string, account: string | undefined, threadId: string, marker: PendingCreditEffect,
+  options: TradeClientOptions, uid: string, account: string | undefined, threadId: string, marker: CreditEffectMarker,
 ) {
   const client = createTradeClient(options);
   const base = { account, uid, threadId };
@@ -129,7 +124,7 @@ export async function observePendingPaidThread(
 }
 
 export async function buyPaidThread(
-  options: TradeClientOptions, uid: string, account: string | undefined, threadId: string, getCap: CapLookup, guard: PaidThreadGuard,
+  options: TradeClientOptions, uid: string, account: string | undefined, threadId: string, getCap: CapLookup, guard: CreditEffectGuard,
 ) {
   const assessment = await assessPaidThread(options, uid, threadId, getCap);
   const { status, ...details } = assessment.result;
