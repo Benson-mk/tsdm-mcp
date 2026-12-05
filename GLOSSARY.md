@@ -49,6 +49,12 @@ A forum attachment for which the seller sets a price for access. Finding that th
 **Download credit charge**:
 A separate forum charge for retrieving an attachment. It can apply even when the acting account already has access to the seller-priced attachment.
 
+**Attachment delivery**:
+The requesting harness receives the attachment’s bytes. Forum access or a charge acknowledgement alone does not prove delivery, and delivery does not mean the harness saved a file.
+
+**External attachment handoff**:
+The requesting harness receives an external download URL rather than the attachment’s bytes. A signed URL is passed intact only in the private result for that request; the handoff does not establish that the harness downloaded the file.
+
 **Daily check-in**:
 A member’s attendance for a forum day, which can earn credits. Checking in and claiming the daily red packet are separate actions.
 
