@@ -117,7 +117,7 @@ const fixtureFiles = {
   30: ['replay-30.mts'], 32: ['forum.mts', 'harness.mts', 'seller-forum.mts', 'replay-32.mjs'],
 };
 const replayDependencies = {
-  19: ['replay-evidence.mjs'], 22: ['send-interruption.mjs'], 23: ['send-interruption.mjs'],
+  19: ['replay-evidence.mjs'], 22: ['send-interruption'], 23: ['send-interruption'],
   25: ['replay-evidence.mjs'], 31: ['replay-evidence.mjs'], 32: ['replay-evidence.mjs'],
 };
 
@@ -125,13 +125,20 @@ async function fixtureIdentity(result, revision, ticket, fixtureName, script) {
   if (result.candidate?.revision !== revision.commit || result.candidate.dirty !== revision.dirty ||
       result.sdk?.version !== pinned.version || result.sdk?.integrity !== pinned.integrity || !hasFacts(result.fixture)) return null;
   const { fixture } = result;
+  const driver = replayInput(script);
+  const authoringReplay = ticket >= 22 && ticket <= 25;
+  const interruptedSend = ticket === 22 || ticket === 23;
   const declared = fixture.files ?? (fixtureName ? { [replayInput(fixtureName)]: fixture.sha256,
+    ...(authoringReplay && { [driver]: fixture.replaySha256 }),
+    ...(interruptedSend && { [replayInput('send-interruption')]: fixture.interruptionSha256 }),
     ...(fixture.sharedForumSha256 && { [replayInput('forum')]: fixture.sharedForumSha256 }),
     ...(fixture.harnessSha256 && { [replayInput('harness')]: fixture.harnessSha256 }),
     ...(fixture.discoverySha256 && { [replayInput('discovery-forum')]: fixture.discoverySha256 }),
     ...(fixture.sellerSha256 && { [replayInput('seller-forum')]: fixture.sellerSha256 }),
   } : fixture.sha256);
   const required = [...(fixtureName ? [fixtureName] : []), ...(fixtureFiles[ticket] ?? [])].map(replayInput);
+  if (authoringReplay) required.push(driver);
+  if (interruptedSend) required.push(replayInput('send-interruption'));
   if (!hasFacts(declared) || required.some((name) => !Object.hasOwn(declared, name))) return null;
   const files = {};
   for (const [name, expected] of Object.entries(declared)) {

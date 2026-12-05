@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -5,42 +6,53 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { startForum } from './forum.mts';
+import type { Facts, Forum, ForumRequest, Harness, Observation, ReplayCase, ReplayOutcome, TraceEvidence } from './authoring-replay-types.mts';
+import sdk from '../../node_modules/tsdm-sdk/package.json' with { type: 'json' };
+import lock from '../../package-lock.json' with { type: 'json' };
 import { observeToolResult, startHarness, writePrivateJson } from './harness.mts';
-import { createAuthoringFixture, initialPosts } from './authoring-forum.mjs';
-import { interruptAfterAcceptance } from './send-interruption.mjs';
+import { createAuthoringFixture, initialPosts, type AuthoringOutcome, type Draft } from './authoring-forum.mts';
+import { interruptAfterAcceptance } from './send-interruption.mts';
+
+type Evidence = TraceEvidence & { harnessResult: Observation };
+type PostInventory = ReturnType<ReturnType<typeof createAuthoringFixture>['snapshot']>;
+type FixtureOutcome = { finalPosts?: PostInventory; expectedFinalPosts?: PostInventory; currentContentChecks?: Record<string, boolean> };
+type SendOptions = { plan?: AuthoringOutcome; isError?: boolean; faultPoint?: string };
 
 const reportPath = 'artifacts/ticket-23.json';
-const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
-const hash = async (file) => createHash('sha256').update(await readFile(new URL(file, import.meta.url))).digest('hex');
-const sdk = JSON.parse(await readFile('node_modules/tsdm-sdk/package.json', 'utf8'));
-const lock = JSON.parse(await readFile('package-lock.json', 'utf8'));
-const report = { ticket: 23, candidate: { revision: git('rev-parse', 'HEAD'), dirty: Boolean(git('status', '--porcelain')) },
+const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8' }).trim();
+const hash = async (file: string) => createHash('sha256').update(await readFile(new URL(file, import.meta.url))).digest('hex');
+const outcome: ReplayOutcome = {};
+const fixtureOutcome: FixtureOutcome = {};
+const report = {
+  ...outcome, ticket: 23, candidate: { revision: git('rev-parse', 'HEAD'), dirty: Boolean(git('status', '--porcelain')) },
   sdk: { version: sdk.version, integrity: lock.packages['node_modules/tsdm-sdk'].integrity },
-  fixture: { sha256: await hash('./authoring-forum.mjs'), sharedForumSha256: await hash('./forum.mts'),
+  fixture: { ...fixtureOutcome, replaySha256: await hash(import.meta.url), sha256: await hash('./authoring-forum.mts'), sharedForumSha256: await hash('./forum.mts'),
+    interruptionSha256: await hash('./send-interruption.mts'),
     reset: { boardId: '7', threadId: '42', authors: initialPosts.map(({ postId, authorId }) => ({ postId, authorId })),
-      approvals: { H1: ['A', 'B'] }, accounts: { A: '101', B: '202' }, signedInSessions: 0 } }, cases: [] };
+      approvals: { H1: ['A', 'B'] }, accounts: { A: '101', B: '202' }, signedInSessions: 0 } }, cases: [] as ReplayCase<Evidence>[] };
 const fixture = createAuthoringFixture();
 const directory = await mkdtemp(join(tmpdir(), 'tsdm-mcp-authoring-'));
-let forum;
-let pool;
-let harness;
+let forum: Forum | undefined;
+let pool: string;
+let harness: Harness | undefined;
 
-const request = (operation, facts = {}, actor = 'A') => ({ operation,
+const request = (operation: string, facts: Facts = {}, actor = 'A'): ForumRequest => ({ operation,
   method: ['login-submit', 'authoring-submit'].includes(operation) ? 'POST' : 'GET', actor, ...facts });
 const identity = request('status', { identity: 'A' });
 const signIn = [request('status', { identity: 'guest' }, 'guest'), request('login-form', {}, 'guest'), request('login-submit'), identity];
-const editor = (action, facts = {}) => request('editor', { action, boardId: '7', ...facts });
-const submit = (action, effect, facts = {}) => request('authoring-submit', { action, boardId: '7', contentMatches: true, effect, ...facts });
-const read = (threadId, ...postIds) => request('thread-read', { threadId, postIds });
-const find = (postId) => request('find-post', { threadId: '42', postId });
-const counts = (trace) => ({ total: trace.length, asB: trace.filter(({ actor }) => actor === 'B').length,
+const editor = (action: string, facts: Facts = {}) => request('editor', { action, boardId: '7', ...facts });
+const submit = (action: string, effect: AuthoringOutcome['effect'], facts: Facts = {}) => request('authoring-submit', { action, boardId: '7', contentMatches: true, effect, ...facts });
+const read = (threadId: string, ...postIds: string[]) => request('thread-read', { threadId, postIds });
+const find = (postId: string) => request('find-post', { threadId: '42', postId });
+const counts = (trace: ForumRequest[]) => ({ total: trace.length, asB: trace.filter(({ actor }) => actor === 'B').length,
   submissions: trace.filter(({ operation }) => operation === 'authoring-submit').length,
   editors: trace.filter(({ operation }) => operation === 'editor').length,
   unexpected: trace.filter(({ operation, effect }) => ['unexpected', 'fixture-error'].includes(operation) || effect === 'invalid-request').length });
-const expected = (status, target, details = {}) => ({ status, account: 'A', uid: '101', boardId: '7', ...target, ...details });
-const resolved = (data, isError = false) => ({ outcome: 'tool-result', isError, data });
+const expected = (status: string, target: Facts, details: Facts = {}) => ({ status, account: 'A', uid: '101', boardId: '7', ...target, ...details });
+const resolved = (data: Facts, isError = false) => ({ outcome: 'tool-result', isError, data });
 
-async function launch(name) {
+async function launch(name: string) {
+  assert(forum);
   harness = await startHarness({ name, pool, directory, certificate: forum.certificate, approvals: report.fixture.reset.approvals.H1 });
 }
 async function closeHarness() {
@@ -49,9 +61,11 @@ async function closeHarness() {
   if (harness.stderrBytes()) report.unexpectedStderr = true;
   harness = undefined;
 }
-async function runCase(id, input, trace, expectedResult, invoke, faultPoint = null) {
+async function runCase(id: string, input: Facts, trace: ForumRequest[], expectedResult: Observation,
+  invoke: () => Promise<Observation>, faultPoint: string | null = null) {
+  assert(forum);
   const start = forum.requests.length;
-  let result;
+  let result: Observation;
   try { result = await invoke(); } catch { result = { outcome: 'harness-call-failed' }; }
   const expected = { orderedRequests: trace, counts: counts(trace), harnessResult: expectedResult };
   const actual = forum.requests.slice(start);
@@ -65,14 +79,18 @@ try {
   forum = await startForum(directory, { handleRoute: fixture.handleRoute });
   pool = await writePrivateJson(join(directory, 'accounts.json'), { origin: forum.origin, accounts: forum.accounts });
   await launch('H1');
-  const exact = (threadId, postId) => `${forum.origin}/forum.php?mod=redirect&goto=findpost&ptid=${threadId}&pid=${postId}`;
+  const { origin } = forum;
+  const exact = (threadId: string, postId: string) => `${origin}/forum.php?mod=redirect&goto=findpost&ptid=${threadId}&pid=${postId}`;
   const selection = { account: 'A', boardId: '7' };
   const start = 'start_forum_thread';
-  async function sendCase(id, name, target, draft, trace, result, { plan, isError = false, faultPoint } = {}) {
+  async function sendCase(id: string, name: string, target: Facts, draft: Draft,
+    trace: ForumRequest[], result: Facts, { plan, isError = false, faultPoint }: SendOptions = {}) {
     if (plan) fixture.plan({ ...draft, ...plan });
     const input = { ...selection, ...target };
-    return runCase(id, input, trace, resolved(result, isError), async () =>
-      observeToolResult(await harness.call(name, { ...input, ...draft }), result, isError), faultPoint);
+    return runCase(id, input, trace, resolved(result, isError), async () => {
+      assert(harness);
+      return observeToolResult(await harness.call(name, { ...input, ...draft }), result, isError);
+    }, faultPoint);
   }
 
   const published = { threadId: '50', postId: '501' };
@@ -120,9 +138,13 @@ try {
   const draft = { subject: 'Sunrise log', message: 'The northern sky brightened just before dawn.' };
   const noReceipt = { outcome: 'connection-lost', status: 'unknown', receiptReceived: false };
   await runCase('accepted-new-thread-MCP-killed-before-receipt', selection,
-    [identity, editor('newthread'), submit('newthread', 'accepted-response-held', interrupted)], noReceipt, async () =>
-      interruptAfterAcceptance({ harness, acceptance: fixture.plan({ ...draft, effect: 'accepted-response-held', ...interrupted }),
-        send: () => harness.call(start, { ...selection, ...draft }) }), 'forum stores the new thread and holds its acknowledgement, then the MCP child is killed');
+    [identity, editor('newthread'), submit('newthread', 'accepted-response-held', interrupted)], noReceipt, async () => {
+      const activeHarness = harness;
+      assert(activeHarness);
+      return interruptAfterAcceptance({ harness: activeHarness,
+        acceptance: fixture.plan({ ...draft, effect: 'accepted-response-held', ...interrupted }),
+        send: () => activeHarness.call(start, { ...selection, ...draft }) });
+    }, 'forum stores the new thread and holds its acknowledgement, then the MCP child is killed');
   await runCase('restart-with-zero-automatic-submissions', {}, [], { outcome: 'connected' }, async () => {
     await closeHarness();
     await launch('H1-restart');
@@ -145,7 +167,7 @@ const finalPosts = [
 report.fixture.expectedFinalPosts = finalPosts;
 report.verdict = report.cases.length === 10 && !report.setupFailure && !report.unexpectedStderr &&
   isDeepStrictEqual(report.fixture.finalPosts, finalPosts) && Object.values(report.fixture.currentContentChecks ?? {}).length === 3 &&
-  Object.values(report.fixture.currentContentChecks).every(Boolean) && report.cases.every(({ verdict }) => verdict === 'pass') ? 'pass' : 'fail';
+  Object.values(report.fixture.currentContentChecks ?? {}).every(Boolean) && report.cases.every(({ verdict }) => verdict === 'pass') ? 'pass' : 'fail';
 await mkdir('artifacts', { recursive: true });
 const json = JSON.stringify(report, null, 2);
 await writeFile(reportPath, `${forum ? json.replaceAll(forum.origin, 'https://fictional-forum.invalid') : json}\n`);

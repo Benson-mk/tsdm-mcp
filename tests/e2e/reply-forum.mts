@@ -1,4 +1,11 @@
 import { randomBytes } from 'node:crypto';
+import type { ForumRoute } from './forum.mts';
+
+export type ReplyOutcome =
+  | { outcome: 'refused'; postId?: never }
+  | { outcome: 'published' | 'moderation' | 'accepted-response-dropped' | 'accepted-response-held'; postId: string };
+type ReplyPlan = ReplyOutcome & { message: string };
+type StoredReply = { threadId: string; postId: string; authorId: string; message: string; visible: boolean };
 
 export const initialThreads = {
   90: { title: 'Evening observations', firstPostId: '9001', acceptsRepliesFrom: ['A', 'B'] },
@@ -8,29 +15,31 @@ export const initialThreads = {
 const openingMessage = 'A fictional opening post.';
 
 export function createReplyFixture() {
-  const forms = new Map();
-  const stored = [];
-  let next;
+  const forms = new Map<string, string>();
+  const stored: StoredReply[] = [];
+  let next: (ReplyPlan & { accepted: PromiseWithResolvers<void> }) | undefined;
 
   return {
-    expectReply({ message, outcome, postId }) {
-      const accepted = Promise.withResolvers();
-      next = { message, outcome, postId, accepted };
+    expectReply(plan: ReplyPlan) {
+      const accepted = Promise.withResolvers<void>();
+      next = { ...plan, accepted };
       return accepted.promise;
     },
-    hidePost(postId) {
+    hidePost(postId: string) {
       const post = stored.find((entry) => entry.postId === postId);
       if (post) post.visible = false;
     },
     snapshot: () => stored.map(({ threadId, postId, authorId, visible }) => ({ threadId, postId, authorId, visible })),
-    async handleRoute({ request, url, actor, session, uid: memberUid, record, answer, response }) {
+    async handleRoute({ request, url, actor, session, uid: memberUid, record, answer, response }: ForumRoute) {
       const query = url.searchParams;
       const threadId = query.get('tid');
-      const thread = Object.hasOwn(initialThreads, threadId ?? '') && initialThreads[threadId];
-      if (url.pathname !== '/forum.php' || !thread || actor === 'guest') return false;
+      if (url.pathname !== '/forum.php' || (threadId !== '90' && threadId !== '91' && threadId !== '92') || actor === 'guest') return false;
+      const thread = initialThreads[threadId];
       const uid = Number(memberUid);
       if (request.method === 'GET' && query.get('mod') === 'viewthread') {
-        const posts = [{ pid: thread.firstPostId, authorid: 303, message: openingMessage }];
+        const posts: { pid: string; authorid: number | string; message: string }[] = [
+          { pid: thread.firstPostId, authorid: 303, message: openingMessage },
+        ];
         for (const post of stored.filter((entry) => entry.threadId === threadId && entry.visible)) {
           posts.push({ pid: post.postId, authorid: post.authorId, message: post.message });
         }
@@ -68,16 +77,16 @@ export function createReplyFixture() {
       const messageMatches = Boolean(expected && body.get('message') === expected.message);
       const valid = canReply && formhash && formhash === body.get('formhash') && body.get('replysubmit') === 'true' &&
         request.headers['x-requested-with'] === 'XMLHttpRequest' && messageMatches;
-      const trace = (effect, postId) => record('reply-submit', { boardId: '2', threadId, messageMatches, effect, ...(postId && { postId }) });
+      const trace = (effect: ReplyPlan['outcome'] | 'invalid-request', postId?: string) => record('reply-submit', { boardId: '2', threadId, messageMatches, effect, ...(postId && { postId }) });
       const receipt = { uid, type: 'result', schema: 13, kind: 'handle', login: 0 };
-      if (!valid || expected.outcome === 'refused') {
+      if (!valid || !expected || expected.outcome === 'refused') {
         trace(valid ? 'refused' : 'invalid-request');
         answer({ ...receipt, ok: 0, message_key: 'post_flood_ctrl' });
         return true;
       }
       const { outcome, postId, accepted } = expected;
       const visible = outcome !== 'moderation';
-      stored.push({ threadId, postId, authorId: memberUid, message: body.get('message'), visible });
+      stored.push({ threadId, postId, authorId: memberUid, message: expected.message, visible });
       trace(outcome, postId);
       if (outcome === 'accepted-response-held') {
         // Keep the receipt behind the fault until the original MCP process dies.

@@ -43,6 +43,11 @@ jobs:
           cache: npm
       - name: Rehearse release notes
         run: node tests/release-notes.mjs
+      - name: Check TypeScript server, fixtures and replays
+        run: |
+          npm ci --engine-strict --ignore-scripts --no-audit --no-fund
+          npm run check
+          npm run check:generated
       - name: Package and exercise a clean installation
         shell: bash
         run: |
@@ -58,9 +63,6 @@ jobs:
           fi
           candidate="$RUNNER_TEMP/mcp"
           archive="tsdm-mcp-$version.tgz"
-          npm ci --engine-strict --ignore-scripts --no-audit --no-fund
-          npm run check
-          npm run check:generated
           mkdir -p "$candidate"
           npm pack --ignore-scripts --pack-destination "$candidate"
           npm run qualify:v1 -- "$candidate/$archive"

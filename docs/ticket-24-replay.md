@@ -11,7 +11,7 @@ Use `mark_unread_notices_read` with the same account and `confirm: true` only af
 Run from a clean checkout on a POSIX system with Node.js 26.x, npm, Git, and OpenSSL.
 
 ```sh
-npm ci --engine-strict && node tests/e2e/replay-24.mjs
+npm ci --engine-strict && node tests/e2e/replay-24.mts
 ```
 
 The command uses public stdio MCP tools against a fictional HTTPS forum. It writes `artifacts/ticket-24.json` with candidate, SDK and fixture revisions, unread IDs before and after each case, safe inputs, ordered requests, counts and caller results. The replay exercises complete and partial scans, a subsequent scan using the original caller’s bound, cooldown, explicit confirmation, incomplete preflight, a newer-notice race, a confirmed mark, and a lost acknowledgement. The forum tracks A and B independently. Sensitive form values and raw traffic stay out of the report.
