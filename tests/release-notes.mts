@@ -14,9 +14,9 @@ import { fileURLToPath } from "node:url";
 using workspace = mkdtempDisposableSync(join(tmpdir(), "tsdm-mcp-notes-"));
 const cwd = workspace.path;
 const renderer = fileURLToPath(
-  new URL("../scripts/prepare-release-notes.mjs", import.meta.url),
+  new URL("../scripts/prepare-release-notes.mts", import.meta.url),
 );
-const git = (...args) =>
+const git = (...args: string[]) =>
   execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
 
 git("init", "--quiet", "--initial-branch=main");
@@ -44,7 +44,7 @@ mkdirSync(join(cwd, "docs/releases/notes"), { recursive: true });
 cpSync(new URL("../.github/release.yml", import.meta.url), join(cwd, ".github/release.yml"));
 writeFileSync(manifestPath, JSON.stringify(manifest));
 
-const render = (...args) =>
+const render = (...args: string[]) =>
   spawnSync(process.execPath, [renderer, manifestPath, ...args], {
     cwd,
     encoding: "utf8",
@@ -85,5 +85,10 @@ writeFileSync(notesPath, " \n");
 assert.notEqual(render().status, 0);
 writeFileSync(manifestPath, JSON.stringify({ ...manifest, tag: "v0.1.1-rc.1" }));
 assert.notEqual(render("--preview").status, 0);
+
+writeFileSync(manifestPath, JSON.stringify({ ...manifest, sourceCommit: [sourceCommit] }));
+const invalidCommit = render("--preview");
+assert.notEqual(invalidCommit.status, 0);
+assert.match(invalidCommit.stderr, /Expected a stable release tag, full source commit, and SHA-256/);
 
 console.log("Release-note rehearsal passed: preview, categories, links, tag selection, and missing inputs.");
