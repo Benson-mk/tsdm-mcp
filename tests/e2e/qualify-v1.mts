@@ -131,22 +131,22 @@ function fact(value: unknown, ...path: string[]): unknown {
 }
 
 const inputFiles = new Set((await readdir(new URL('.', import.meta.url), { withFileTypes: true }))
-  .filter(entry => entry.isFile() && /^[\w-]+\.mts$/.test(entry.name)).map(entry => entry.name));
+  .filter(entry => entry.isFile() && /^[\w-]+\.m[jt]s$/.test(entry.name)).map(entry => entry.name));
 
 function replayInput(name: string): string {
-  const stem = name.replace(/\.mts$/, '');
+  const stem = name.replace(/\.m[jt]s$/, '');
   if (!/^[\w-]+$/.test(stem)) throw new Error('Invalid qualification input name');
-  const filename = `${stem}.mts`;
-  if (!inputFiles.has(filename)) throw new Error('Missing qualification input');
-  return filename;
+  const matches = ['.mjs', '.mts'].map((suffix) => stem + suffix).filter((file) => inputFiles.has(file));
+  if (matches.length !== 1) throw new Error('Missing or ambiguous qualification input');
+  return matches[0];
 }
 
 const fixtureFiles: Readonly<Partial<Record<number, readonly string[]>>> = {
   18: ['forum', 'harness'], 19: ['forum', 'harness', 'sign-in-forum'],
-  20: ['replay-20'], 21: ['replay-21', 'discovery-forum'],
+  20: ['replay-20', 'qualification-schema'], 21: ['replay-21', 'discovery-forum', 'qualification-schema'],
   26: ['replay-26', 'forum', 'harness'], 27: ['replay-27', 'forum', 'harness', 'seller-forum'],
   29: ['paid-thread-forum', 'check-in-forum'],
-  30: ['replay-30'],
+  30: ['replay-30', 'qualification-schema'],
   31: ['forum', 'harness', 'replay-31', 'replay-evidence'],
   32: ['forum', 'harness', 'seller-forum', 'delivery-forum', 'replay-32', 'replay-evidence'],
 };
@@ -180,7 +180,7 @@ async function fixtureIdentity(
   if (!hasFacts(declared) || required.some((name) => !Object.hasOwn(declared, name))) return null;
   const files: Record<string, string> = {};
   for (const [name, expected] of Object.entries(declared)) {
-    if (!/^[\w-]+\.mts$/.test(name) || replayInput(name) !== name || typeof expected !== 'string' ||
+    if (!/^[\w-]+\.m[jt]s$/.test(name) || replayInput(name) !== name || typeof expected !== 'string' ||
         !sha256Pattern.test(expected) || inputHashes.get(name) !== expected || await sha(`tests/e2e/${name}`) !== expected) return null;
     files[name] = expected;
   }
@@ -240,19 +240,24 @@ function criticalEvidence(ticket: number, id: string, observed: Observation, inp
       fact(harnessResult, 'status') === 'unknown' && fact(harnessResult, 'receiptReceived') === false;
   }
   if (ticket === 26 && ['restart-with-zero-automatic-credit-requests', 'pending-remote-effect-blocks-competing-A-submission',
-    'legacy-attendance-marker-reconciles-without-submitting', 'malformed-attendance-marker-blocks-dispatch'].includes(id)) {
-    return counts.checkIns === 0 && counts.packetSubmissions === 0;
-  }
-  if (ticket === 27 && ['restart-does-not-claim-again', 'deliberate-thread-retry-after-restart-does-not-submit'].includes(id)) {
-    return counts.claims === 0 && counts.checkIns === 0 && counts.publicReplies === 0;
+    'restart-can-inspect-before-forum-settles', 'reconcile-under-original-account-without-resending',
+    'subsequent-deliberate-check-finds-prior-attendance', 'legacy-attendance-marker-reconciles-without-submitting',
+    'closed-window-stops-before-submission', 'malformed-attendance-marker-blocks-dispatch'].includes(id)) {
+    return counts.checkIns === 0 && counts.packetSubmissions === 0 && operations(trace, 'check-in-submit', 'packet-submit').length === 0;
   }
   if (ticket === 27 && id.startsWith('daily-claim-then-queued')) {
     return fact(harnessResult, 'contentionObservedBeforeRelease') === true && counts.claims === 1 &&
       isDeepStrictEqual(operations(trace, 'daily-offer').map(({ available }) => available), [true, false]);
   }
-  if (ticket === 27 && (id.includes('pending-award') || id.startsWith('same-thread-different-award'))) {
+  const pendingAward = id.includes('pending-award') || id.startsWith('same-thread-different-award');
+  if (ticket === 27 && (pendingAward || ['reply-gated-packet-does-not-post', 'restart-does-not-claim-again',
+    'fresh-thread-inspection-observes-prior-claim', 'deliberate-thread-retry-after-restart-does-not-submit',
+    'B-has-its-own-unclaimed-state', 'unknown-award-does-not-dispatch-again'].includes(id))) {
+    const noDispatch = counts.claims === 0 && counts.sellerPayments === 0 && counts.checkIns === 0 && counts.publicReplies === 0 &&
+      operations(trace, 'daily-submit', 'thread-submit', 'award-submit', 'seller-payment', 'check-in-submit', 'reply-submit').length === 0;
+    if (!pendingAward) return noDispatch;
     const data = fact(harnessResult, 'data');
-    return counts.claims === 0 && counts.sellerPayments === 0 && typeof input.threadId === 'string' && fact(data, 'threadId') === input.threadId &&
+    return noDispatch && typeof input.threadId === 'string' && fact(data, 'threadId') === input.threadId &&
       (typeof input.attachmentId === 'string' ? fact(data, 'attachmentId') === input.attachmentId
         : typeof input.path === 'string' && fact(data, 'path') === input.path);
   }
@@ -453,7 +458,7 @@ try {
   const installed = await run('npm', ['ci', ...installFlags], { timeout: 180_000 });
   if (installed.code !== 0) {
     report.failures.push('dependency_install_failed');
-  } else if ((await run('npm', ['run', '--silent', 'check:generated'])).code !== 0) {
+  } else if ((await run('npm', ['run', '--silent', 'check:generated:server'])).code !== 0) {
     report.failures.push('checkout_generated_check_failed');
   } else {
     const schemas = await import('./qualification-schema.mts');

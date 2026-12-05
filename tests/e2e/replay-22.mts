@@ -16,8 +16,11 @@ import { interruptAfterAcceptance } from './send-interruption.mts';
 type Evidence = TraceEvidence & { harnessResult: Observation };
 type AcceptedReplies = ReturnType<ReturnType<typeof createReplyFixture>['snapshot']>;
 type FixtureOutcome = { acceptedReplies?: AcceptedReplies; expectedAcceptedReplies?: AcceptedReplies };
+type ReplyReceipt = { status: 'published'; postURL: string } | { status: 'moderation' | 'refused' | 'unknown' }
+  | { status: 'not_submitted'; reason: string };
+type ReplyExpected = ReplyReceipt & { account?: string; uid?: string; boardId: string; threadId: string };
 type SendCase = { account?: string; threadId: string; message: string; plan?: ReplyOutcome;
-  expected: Facts; isError?: boolean; requests: ForumRequest[]; faultPoint?: string };
+  expected: ReplyExpected; isError?: boolean; requests: ForumRequest[]; faultPoint?: string };
 
 const reportPath = 'artifacts/ticket-22.json';
 const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8' }).trim();
@@ -59,9 +62,10 @@ const counts = (requests: ForumRequest[]) => ({
 });
 const toolResult = (data: Facts, isError = false) => ({ outcome: 'tool-result', isError, data });
 const accountFields = (account?: string) => account ? { account, uid: account === 'A' ? '101' : '202' } : {};
-const replyResult = (status: string, account: string | undefined, threadId: string, evidence: Facts = {}, verified = true) => ({
-  status, ...(verified ? accountFields(account) : account && { account }), boardId: '2', threadId, ...evidence,
-});
+const replyResult = (receipt: ReplyReceipt, account: string | undefined, threadId: string, verified = true): ReplyExpected => {
+  const fields = { status: receipt.status, ...(verified ? accountFields(account) : account && { account }), boardId: '2', threadId };
+  return { ...fields, ...receipt };
+};
 
 async function launch(name: string) {
   assert(forum);
@@ -107,25 +111,25 @@ try {
   }
 
   await sendCase('published-with-exact-permalink', { account: 'A', threadId: '90', message: 'A clear sky after dusk.',
-    plan: { outcome: 'published', postId: '9002' }, expected: replyResult('published', 'A', '90', { postURL: exact('90', '9002') }),
+    plan: { outcome: 'published', postId: '9002' }, expected: replyResult({ status: 'published', postURL: exact('90', '9002') }, 'A', '90'),
     requests: [...signIn('A'), form('A', '90'), submit('A', '90', 'published', '9002')] });
   await sendCase('moderation-acknowledged-without-a-public-permalink', { account: 'A', threadId: '90',
-    message: 'An observation for review.', plan: { outcome: 'moderation', postId: '9003' }, expected: replyResult('moderation', 'A', '90'),
+    message: 'An observation for review.', plan: { outcome: 'moderation', postId: '9003' }, expected: replyResult({ status: 'moderation' }, 'A', '90'),
     requests: [status('A'), form('A', '90'), submit('A', '90', 'moderation', '9003')] });
   await sendCase('forum-refuses-one-dispatched-reply', { account: 'A', threadId: '90', message: 'This reply hits the posting limit.',
-    plan: { outcome: 'refused' }, expected: replyResult('refused', 'A', '90'), isError: true,
+    plan: { outcome: 'refused' }, expected: replyResult({ status: 'refused' }, 'A', '90'), isError: true,
     requests: [status('A'), form('A', '90'), submit('A', '90', 'refused')] });
   await sendCase('missing-account-stops-before-forum-requests', { threadId: '90', message: 'A deliberate draft without a selection.',
-    expected: replyResult('not_submitted', undefined, '90', { reason: 'account_required' }, false), isError: true, requests: [] });
+    expected: replyResult({ status: 'not_submitted', reason: 'account_required' }, undefined, '90', false), isError: true, requests: [] });
   await sendCase('empty-draft-stops-before-opening-a-form', { account: 'A', threadId: '90', message: '  ',
-    expected: replyResult('not_submitted', 'A', '90', { reason: 'empty_message' }), isError: true, requests: [status('A')] });
+    expected: replyResult({ status: 'not_submitted', reason: 'empty_message' }, 'A', '90'), isError: true, requests: [status('A')] });
   await sendCase('A-denied-with-zero-submissions-and-zero-B-requests', { account: 'A', threadId: '91', message: 'A cannot reply here.',
-    expected: replyResult('not_submitted', 'A', '91', { reason: 'refused' }), isError: true, requests: [status('A'), form('A', '91', false)] });
+    expected: replyResult({ status: 'not_submitted', reason: 'refused' }, 'A', '91'), isError: true, requests: [status('A'), form('A', '91', false)] });
   await sendCase('B-can-reply-when-deliberately-selected', { account: 'B', threadId: '91', message: 'B has access here.',
-    plan: { outcome: 'published', postId: '9102' }, expected: replyResult('published', 'B', '91', { postURL: exact('91', '9102') }),
+    plan: { outcome: 'published', postId: '9102' }, expected: replyResult({ status: 'published', postURL: exact('91', '9102') }, 'B', '91'),
     requests: [...signIn('B'), form('B', '91'), submit('B', '91', 'published', '9102')] });
   await sendCase('response-lost-while-MCP-remains-connected', { account: 'A', threadId: '90', message: 'A separate interrupted observation.',
-    plan: { outcome: 'accepted-response-dropped', postId: '9004' }, expected: replyResult('unknown', 'A', '90'), isError: true,
+    plan: { outcome: 'accepted-response-dropped', postId: '9004' }, expected: replyResult({ status: 'unknown' }, 'A', '90'), isError: true,
     faultPoint: 'forum stores the reply and drops the HTTP connection before sending its acknowledgement',
     requests: [status('A'), form('A', '90'), submit('A', '90', 'accepted-response-dropped', '9004')] });
 

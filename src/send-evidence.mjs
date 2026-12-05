@@ -31,10 +31,11 @@ export async function withVerifiedSend(accountAccess, { account, target, signal 
         catch {
             evidence = { reason: 'operation_failed' };
         }
-        const { status, ...details } = submissionPossible
+        const receipt = submissionPossible
             ? evidence.receipt ?? { status: 'unknown' }
             : { status: 'not_submitted', reason: evidence.reason ?? 'no_submission' };
-        return { data: { status, account, uid, ...target, ...details } };
+        const fields = { status: receipt.status, account, uid, ...target };
+        return { data: { ...fields, ...receipt } };
     });
     if (!('status' in result))
         return result.data;

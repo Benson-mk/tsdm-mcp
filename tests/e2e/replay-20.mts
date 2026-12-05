@@ -1,3 +1,4 @@
+import { lockSchema, sdkSchema } from './qualification-schema.mts';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -5,7 +6,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import type { ForumLink, Pagination } from 'tsdm-sdk';
-import { z } from 'zod';
 import { startForum, type ForumRequest, type FixtureAccount } from './forum.mts';
 import { observeToolResult, startHarness, writePrivateJson } from './harness.mts';
 import { createDiscoveryFixture, discoveryState } from './discovery-forum.mts';
@@ -20,14 +20,14 @@ type ReplayCase = { id: string; harness: 'H1'; input: Payload; faultPoint: strin
 const reportPath = 'artifacts/ticket-20.json';
 const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8' }).trim();
 const hash = async (file: string) => createHash('sha256').update(await readFile(new URL(file, import.meta.url))).digest('hex');
-const sdk = z.object({ version: z.string() }).parse(JSON.parse(await readFile('node_modules/tsdm-sdk/package.json', 'utf8')));
-const lock = z.object({ packages: z.object({ 'node_modules/tsdm-sdk': z.object({ integrity: z.string() }) }) })
-  .parse(JSON.parse(await readFile('package-lock.json', 'utf8')));
+const sdk = sdkSchema.parse(JSON.parse(await readFile('node_modules/tsdm-sdk/package.json', 'utf8')));
+const lock = lockSchema.parse(JSON.parse(await readFile('package-lock.json', 'utf8')));
 const report = {
   ticket: 20,
   candidate: { revision: git('rev-parse', 'HEAD'), dirty: Boolean(git('status', '--porcelain')) },
   sdk: { version: sdk.version, integrity: lock.packages['node_modules/tsdm-sdk'].integrity },
-  fixture: { files: { 'discovery-forum.mts': await hash('./discovery-forum.mts'),
+  fixture: { files: { 'qualification-schema.mts': await hash('./qualification-schema.mts'),
+    'discovery-forum.mts': await hash('./discovery-forum.mts'),
     'replay-20.mts': await hash('./replay-20.mts'), 'forum.mts': await hash('./forum.mts'), 'harness.mts': await hash('./harness.mts') },
     reset: { ...discoveryState, accounts: { A: { uid: '101' }, B: { uid: '202' } }, approvals: { H1: ['A', 'B'] }, signedInSessions: 0 } },
 };

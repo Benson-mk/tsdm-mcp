@@ -1,3 +1,4 @@
+import { lockSchema, sdkSchema } from './qualification-schema.mts';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -44,14 +45,14 @@ type ReplayCase = { id: string; harness: string; input: CaseInput; faultPoint: s
 const reportPath = 'artifacts/ticket-30.json';
 const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8' }).trim();
 const hash = async (name: string) => createHash('sha256').update(await readFile(new URL(name, import.meta.url))).digest('hex');
-const sdk = z.object({ version: z.string() }).parse(JSON.parse(await readFile('node_modules/tsdm-sdk/package.json', 'utf8')));
-const lock = z.object({ packages: z.object({ 'node_modules/tsdm-sdk': z.object({ integrity: z.string() }) }) })
-  .parse(JSON.parse(await readFile('package-lock.json', 'utf8')));
+const sdk = sdkSchema.parse(JSON.parse(await readFile('node_modules/tsdm-sdk/package.json', 'utf8')));
+const lock = lockSchema.parse(JSON.parse(await readFile('package-lock.json', 'utf8')));
 const fixture = createSellerFixture();
 const approvals: Record<'H1' | 'H2', Buyer[]> = { H1: ['A', 'B'], H2: ['A'] };
 const report = { ticket: 30, candidate: { revision: git('rev-parse', 'HEAD'), dirty: Boolean(git('status', '--porcelain')) },
   sdk: { version: sdk.version, integrity: lock.packages['node_modules/tsdm-sdk'].integrity },
-  fixture: { files: { 'replay-30.mts': await hash('./replay-30.mts'), 'seller-forum.mts': await hash('./seller-forum.mts'),
+  fixture: { files: { 'qualification-schema.mts': await hash('./qualification-schema.mts'),
+    'replay-30.mts': await hash('./replay-30.mts'), 'seller-forum.mts': await hash('./seller-forum.mts'),
     'forum.mts': await hash('./forum.mts'), 'harness.mts': await hash('./harness.mts') },
     reset: { accounts: { A: '101', B: '202' }, approvals, defaultA: 10, offers, threadId, ...fixture.snapshot() } } };
 const cases: ReplayCase[] = [];

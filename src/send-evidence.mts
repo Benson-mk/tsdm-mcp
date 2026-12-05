@@ -21,7 +21,7 @@ export type AccountBlock = { status: string; account?: string; [guidance: string
 
 export type VerifiedAccountAccess = Pick<ReturnType<typeof createAccountAccess>, 'withVerifiedAccount'>;
 
-type SendTarget = Record<string, string>;
+type SendTarget = Record<string, string> & { status?: never };
 type SendRequest = ReplyRequest & { headers?: ConstructorParameters<typeof Headers>[0] };
 
 // The writer returns a reason for a stop or a receipt supported by its SDK result.
@@ -54,14 +54,15 @@ export async function withVerifiedSend(
     } catch {
       evidence = { reason: 'operation_failed' };
     }
-    const { status, ...details } = submissionPossible
-      ? evidence.receipt ?? { status: 'unknown' }
-      : { status: 'not_submitted', reason: evidence.reason ?? 'no_submission' };
-    return { data: { status, account, uid, ...target, ...details } };
+    const receipt = submissionPossible
+      ? evidence.receipt ?? { status: 'unknown' as const }
+      : { status: 'not_submitted' as const, reason: evidence.reason ?? 'no_submission' };
+    const fields = { status: receipt.status, account, uid, ...target };
+    return { data: { ...fields, ...receipt } };
   });
   if (!('status' in result)) return result.data;
   const { status: reason, account: blockedAccount, ...guidance } = result;
-  return { status: 'not_submitted', ...(blockedAccount !== undefined && { account: blockedAccount }),
+  return { status: 'not_submitted' as const, ...(blockedAccount !== undefined && { account: blockedAccount }),
     ...target, reason, ...guidance };
 }
 
