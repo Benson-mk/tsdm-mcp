@@ -1,0 +1,19 @@
+{
+  "compilerOptions": {
+    "target": "esnext",
+    "module": "nodenext",
+    "strict": true,
+    "types": [
+      "node"
+    ],
+    "rootDir": ".",
+    "outDir": "artifacts/build",
+    "noEmitOnError": true,
+    "rewriteRelativeImportExtensions": true
+  },
+  "include": [
+    "src/**/*",
+    "tests/**/*",
+    "scripts/**/*"
+  ]
+}

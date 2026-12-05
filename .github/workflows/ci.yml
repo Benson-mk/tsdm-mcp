@@ -42,7 +42,12 @@ jobs:
           node-version-file: package.json
           cache: npm
       - name: Rehearse release notes
-        run: node tests/release-notes.mjs
+        run: node tests/release-notes.mts
+      - name: Check TypeScript server, fixtures and replays
+        run: |
+          npm ci --engine-strict --ignore-scripts --no-audit --no-fund
+          npm run check
+          npm run check:generated
       - name: Package and exercise a clean installation
         shell: bash
         run: |
@@ -58,7 +63,6 @@ jobs:
           fi
           candidate="$RUNNER_TEMP/mcp"
           archive="tsdm-mcp-$version.tgz"
-          npm ci --engine-strict --ignore-scripts --no-audit --no-fund
           mkdir -p "$candidate"
           npm pack --ignore-scripts --pack-destination "$candidate"
           npm run qualify:v1 -- "$candidate/$archive"
@@ -103,7 +107,7 @@ jobs:
           if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
             args+=(--preview)
           fi
-          node scripts/prepare-release-notes.mjs "$candidate/release.json" "${args[@]}" > "$notes"
+          node scripts/prepare-release-notes.mts "$candidate/release.json" "${args[@]}" > "$notes"
           checksum=$(sha256sum -- "$notes")
           printf 'notes_sha256=%s\n' "${checksum%% *}" >> "$GITHUB_OUTPUT"
           {

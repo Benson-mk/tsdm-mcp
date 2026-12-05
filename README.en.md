@@ -77,7 +77,7 @@ Purchases check the current quote, spendable 天使币 (`tsb`), and the authoriz
 
 Use Node.js 26.x on a POSIX system.
 
-- **Run from source.** Run `npm ci --engine-strict --ignore-scripts` from the source checkout.
+- **Run from source.** Run `npm ci --engine-strict --ignore-scripts` from the source checkout. If you edit TypeScript, regenerate the server’s JavaScript with `npm run build`.
 - **Install a published version.** Run `npm init -y` in a dedicated local directory, then run the `npm install` command from its [GitHub Release](https://github.com/Benson-mk/tsdm-mcp/releases). The release tarball includes the locked dependencies and installs `node_modules/.bin/tsdm-mcp`.
 
 See [CI and releases](docs/releases.md) to build and qualify a local archive.

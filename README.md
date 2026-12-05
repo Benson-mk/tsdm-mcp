@@ -77,7 +77,7 @@ TSDM MCP 让支持 MCP 的客户端或 AI 助手使用你授权的账号访问�
 
 在 POSIX 系统上使用 Node.js 26.x。
 
-- **从源码运行**。在本仓库的源码目录运行 `npm ci --engine-strict --ignore-scripts`。
+- **从源码运行**。在本仓库的源码目录运行 `npm ci --engine-strict --ignore-scripts`。如果修改了 TypeScript 源码，请运行 `npm run build` 重新生成服务器的 JavaScript 文件。
 - **安装已发布版本**。在单独的本地目录中运行 `npm init -y`，再执行 [GitHub Release](https://github.com/Benson-mk/tsdm-mcp/releases) 提供的 `npm install` 命令。发布包包含锁定的依赖，并安装 `node_modules/.bin/tsdm-mcp`。
 
 本地打包和验证方式见 [CI 与发布](docs/releases.md)。

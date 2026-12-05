@@ -39,7 +39,7 @@ Recovery verifies sign-in only. Start new work explicitly after verification. An
 Run on a POSIX system with Node.js 26.x, npm, Git, and OpenSSL.
 
 ```sh
-npm ci --engine-strict && npm run test:e2e && node tests/e2e/replay-18.mjs && node tests/e2e/replay-19.mjs
+npm ci --engine-strict && npm run test:e2e && node tests/e2e/replay-18.mts && node tests/e2e/replay-19.mts
 ```
 
 The #19 replay uses the public stdio tools and a fictional HTTPS forum. Its browser-side client opens the private login URL, completes the fixture challenge, receives the forum’s actual session cookie and places the export in the configured directory like a local browser user. Cases cover verified sign-out and one-attempt ordinary recovery, status timeout and temporary errors, HTTP and structured cooldowns, lost login responses with and without usable cookies, challenge, refusal, wrong UID, and session expiration before and after work dispatch. It verifies H2 independently and checks zero recovery traffic for unapproved H3. A deliberate wrong-user cookie import is probed for identity and blocked before account work.

@@ -17,7 +17,7 @@ A successful publication or edit returns the exact `postURL`. New-thread publica
 Run from a clean checkout with Node.js 26.x on POSIX, npm, Git, and OpenSSL.
 
 ```sh
-npm ci --engine-strict && node tests/e2e/replay-23.mjs
+npm ci --engine-strict && node tests/e2e/replay-23.mts
 ```
 
 The fictional forum records exact targets, quoting fields, authors, edits and submission counts. The harness checks both own-post edit modes, verifies that A cannot edit B’s post, and kills the MCP after a new thread is stored and while its HTTP response is held. Restart sends zero requests. The report contains content-equality checks, with raw draft text excluded.
