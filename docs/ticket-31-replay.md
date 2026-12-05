@@ -22,4 +22,4 @@ The public stdio replay drives the real candidate against a fictional HTTPS foru
 
 Replay 32 buys seller access and requests delivery in the same H1 session. Its report at `artifacts/ticket-32.json` records the quote, acknowledgement, access, and debit evidence separately from the received byte count and SHA-256. It compares both values with the controlled file and checks that the evidence omits file bytes and signed links.
 
-For an offline-installed candidate, run `npm run check:generated`, `npm pack --ignore-scripts`, and `npm run qualify:v1 -- ./tsdm-mcp-0.1.0.tgz`. Qualification binds both reports to the archived server and checks the hashes of the replay and its fixtures.
+For an offline-installed candidate, follow the [package qualification commands](releases.md#preview-and-qualify) to build the archive in a temporary directory and exercise its installed launcher. Qualification binds both reports to the archived server and checks the hashes of the replay and its fixtures.

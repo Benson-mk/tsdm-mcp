@@ -25,7 +25,7 @@ npm run qualify:v1 -- "$candidate/tsdm-mcp-$version.tgz"
 Render a local preview using the manifest from the workflow’s candidate artifact:
 
 ```sh
-node scripts/prepare-release-notes.mts /absolute/path/to/release.json --preview > RELEASE_NOTES.md
+node scripts/prepare-release-notes.mts /absolute/path/to/release.json --preview > "$candidate/RELEASE_NOTES.md"
 ```
 
 Run the preview from the repository root with Node.js 26. The preview uses local Git history, the version summary and any recorded qualification for the manifest’s archive digest. Use a checkout with the candidate commit and its preceding stable tags available locally.
@@ -41,7 +41,7 @@ printf '{"private":true}\n' > "$consumer/package.json"
 npm install --prefix "$consumer" --offline --engine-strict --ignore-scripts --no-audit --no-fund --save-exact "$archive"
 ```
 
-Use the same harness account and approval files for both launch commands. To compare tool contracts with the pre-migration checkout (`d460561`), capture `serverInfo` from `initialize`, send `notifications/initialized`, then capture the complete `tools/list` result. Use `node <checkout>/src/stdio.mjs` for checkout launches and `"$consumer/node_modules/.bin/tsdm-mcp"` for the installed launch. Compare the server identity and complete tool definitions, including schemas and annotations.
+Use the same harness account and approval files for both launch commands. To compare tool contracts with the pre-migration checkout (`d460561`), capture `serverInfo` from `initialize`, send `notifications/initialized`, then capture the complete `tools/list` result. Use `node <checkout>/src/stdio.mjs` for checkout launches and `"$consumer/node_modules/.bin/tsdm-mcp"` for the installed launch. Check that each launcher reports its own package version. Compare the server name and complete tool definitions, including schemas and annotations, across both versions.
 
 The report is written to `artifacts/v1-qualification.json`. Retain the archive and report together. Compare the archive’s SHA-256 with `candidate.archive.sha256` and the reported fixture and replay hashes with the files in the reported Git revision. Keep release notes and evidence outside the package payload so recording qualification leaves the candidate archive unchanged.
 

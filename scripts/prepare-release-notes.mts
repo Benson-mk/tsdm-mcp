@@ -118,7 +118,7 @@ console.log([
   `npm install --save-exact --engine-strict ${assetUrl}`,
   "```",
   "",
-  `[Installation guide](${source}/README.md#install-and-configure) · [Release manifest](${repository}/releases/download/${tag}/release.json) · [Fixture report](${repository}/releases/download/${tag}/v1-qualification.json)`,
+  `[Installation guide](${source}/README.en.md#install-and-configure) · [Release manifest](${repository}/releases/download/${tag}/release.json) · [Fixture report](${repository}/releases/download/${tag}/v1-qualification.json)`,
   "",
   qualified
     ? `[Release qualification](${source}/${qualificationPath})`

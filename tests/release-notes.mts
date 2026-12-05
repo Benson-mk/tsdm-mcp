@@ -77,7 +77,7 @@ assert.match(prepared.stdout, /### Other changes\n\n- chore: refresh release too
 assert.ok(!prepared.stdout.includes("Initial public MCP"));
 assert.ok(prepared.stdout.includes(`${repository}/compare/v0.1.0...${sourceCommit}`));
 assert.ok(prepared.stdout.includes(`npm install --save-exact --engine-strict ${assetUrl}`));
-assert.ok(prepared.stdout.includes(`${repository}/blob/${sourceCommit}/README.md`));
+assert.ok(prepared.stdout.includes(`${repository}/blob/${sourceCommit}/README.en.md#install-and-configure`));
 assert.ok(prepared.stdout.includes(`${repository}/blob/${sourceCommit}/evidence/release/0.1.1/README.md`));
 assert.equal(render("--preview").stdout, prepared.stdout);
 

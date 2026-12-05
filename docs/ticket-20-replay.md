@@ -24,6 +24,6 @@ node tests/e2e/replay-20.mts
 
 The replay drives the candidate over stdio against a controlled HTTPS forum on loopback. It follows a board and search to page two, selects and opens a later post by exact permalink, checks a mismatched redirect and A's denial with zero B requests, and interrupts a read before the harness receives its result. After restart it verifies the harness can resume saved positions or read afresh and get current content.
 
-Run `npm run qualify:v1 -- /absolute/path/to/tsdm-mcp-0.1.0.tgz` to exercise the installed launcher and verify the SHA-256 hashes of the replay and its fixtures.
+Run `npm run qualify:v1 -- /absolute/path/to/tsdm-mcp-0.1.1.tgz` to exercise the installed launcher and verify the SHA-256 hashes of the replay and its fixtures.
 
 `artifacts/ticket-20.json` records the candidate and SDK revisions, fixture hashes and reset state, the safe request trace with explicit zero counts, and compared caller results. Fixture-local URLs in the report use `fictional-forum.invalid`. The replay exits nonzero if any case fails or the child emits unexpected diagnostics.

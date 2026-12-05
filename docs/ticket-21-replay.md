@@ -23,6 +23,6 @@ node tests/e2e/replay-21.mts
 
 The replay launches the candidate over stdio against a fictional HTTPS forum on loopback. It saves and reopens a board and a thread from A’s lists, distinguishes an existing favorite with zero save POSTs, and checks that B’s list remains independent. The fixture stores a save and drops its response. After restarting the MCP, the replay checks current membership and observes zero automatic save POSTs. It also verifies that a partial scan leaves absence unresolved.
 
-Run `npm run qualify:v1 -- /absolute/path/to/tsdm-mcp-0.1.0.tgz` to exercise the installed launcher and verify the SHA-256 hashes of the replay and its fixtures.
+Run `npm run qualify:v1 -- /absolute/path/to/tsdm-mcp-0.1.1.tgz` to exercise the installed launcher and verify the SHA-256 hashes of the replay and its fixtures.
 
 `artifacts/ticket-21.json` records the candidate and SDK revisions, fixture revisions and state, safe inputs and caller results, ordered forum requests, and explicit zero counts. Fixture-local URLs use `fictional-forum.invalid`. The replay exits nonzero on failure.
