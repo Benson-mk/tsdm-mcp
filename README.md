@@ -1,63 +1,118 @@
 # TSDM MCP
 
-TSDM MCP is a local stdio MCP server. It lists the forum accounts approved for the launching harness and reads the spendable 天使币 (tsb) for an explicitly selected account.
+[English](README.en.md)
 
-## Install and configure
+TSDM MCP 让支持 MCP 的客户端或 AI 助手使用你授权的账号访问天使动漫论坛。服务通过 stdio 在本机运行，底层使用 [TSDM SDK](https://github.com/Benson-mk/tsdm-sdk)。
 
-Use Node.js 26.x on a POSIX system. From the checkout, run `npm ci --engine-strict` to install the locked dependencies, including the TSDM SDK v0.1.2 release archive.
+## 功能
 
-Create two JSON files outside the checkout in a directory accessible only to you. Use `umask 077` when creating them and `chmod 600` on both files. Open the account pool in a local editor and replace the example origin, UID, and login details there. The password belongs in this private file. The MCP tools accept an account alias as their only account-selection input.
+使用账号执行操作时，请指定已授权的账号别名，例如 `A`。下表中的工具名可用于直接调用，也可交给助手作为操作参考。
 
-```json
-{
-  "origin": "https://forum.example.org",
-  "accounts": {
-    "A": {
-      "uid": "101",
-      "loginField": "username",
-      "identifier": "replace in local editor",
-      "password": "replace in local editor"
-    }
-  }
-}
-```
+### 浏览与搜索
 
-Set `origin` to the forum’s canonical HTTPS origin without a trailing slash or path. Supply the expected positive member UID as a decimal string. The SDK also accepts `email` or `uid` as the `loginField`. If the account has a security question, add `"question": { "id": "2", "answer": "replace in local editor" }` to that account with the configured question ID and answer.
-
-Create one approval file for each harness that should have access. The file contains account aliases from the pool.
-
-```json
-{ "accounts": ["A"] }
-```
-
-In the harness’s local MCP configuration, set the command to the absolute path to Node and pass the absolute path to `src/stdio.mjs` as its argument. Set these variables for the server process.
-
-| Variable | Value |
+| 工具 | 用途 |
 | --- | --- |
-| `TSDM_ACCOUNT_POOL` | Absolute path to the private account-pool JSON file |
-| `TSDM_HARNESS_APPROVALS` | Absolute path to the approval JSON file for this harness |
-| `TSDM_SIGN_IN_DIR` | Optional absolute path to this harness’s owner-only [browser recovery directory](docs/ticket-19-replay.md) |
+| `read_forum_board` | 浏览版块及其主题列表，或打开指定分页。 |
+| `read_forum_thread` | 阅读主题页面，或根据帖子链接定位到指定楼层。 |
+| `search_forum` | 按关键词发起搜索。新搜索可能消耗论坛搜索配额或积分。 |
+| `continue_forum_search` | 使用同一账号继续查看已有搜索结果。 |
 
-A launch with no approval file configured, or with an empty `accounts` array, has no approved accounts. Configuration is loaded at startup. Restart the harness’s MCP process after changing it. The files and the harness’s launch settings are controlled by the same local user.
+### 收藏
 
-To use the pool from two harnesses, point both at the same account-pool file and give each its own approval file. Each harness starts its own stdio process and keeps separate forum sessions. Either can start first or close while the other is working. See the [shared-pool replay](docs/ticket-18-replay.md).
+| 工具 | 用途 |
+| --- | --- |
+| `save_forum_favorite` | 收藏版块或主题。 |
+| `list_forum_favorites` | 分页查看已收藏的版块或主题。 |
+| `inspect_forum_favorite` | 确认指定版块或主题是否已收藏。 |
 
-## MCP tools
+### 发帖与回复
 
-| Tool | Input | Result |
-| --- | --- | --- |
-| `list_approved_accounts` | `{}` | `{ "accounts": [{ "account": "A", "uid": "101" }] }` for a harness approved for A |
-| `recover_sign_in` | `{ "account": "A", "method": "browser" }` or `{ "account": "A", "method": "ordinary" }` | Status of the deliberate recovery. A verified result identifies A’s UID. |
-| `read_spendable_balance` | `{ "account": "A" }` | `status`, `account`, `uid`, `amount`, `creditType` (`tsb`) and `creditName` (`天使币`) |
+| 工具 | 用途 |
+| --- | --- |
+| `start_forum_thread` | 在指定版块发布普通主题。 |
+| `reply_to_thread` | 在指定主题下发表普通回复。 |
+| `quote_forum_post` | 引用指定楼层并发表回复。 |
+| `edit_own_forum_post` | 编辑当前账号发布的主题首帖或回复。 |
 
-Every balance read starts with a fresh SDK identity check. On confirmed sign-out the server can try one ordinary sign-in with the configured credentials and then check the new session’s UID. Forum cookies stay in an in-memory jar scoped to that account and process. On a missing selection, missing approval, unverified identity, wrong account, required sign-in attention, or unavailable credit balance, the tool returns an MCP error result with a status and no amount. When A needs interactive attention, follow the [private sign-in steps](docs/ticket-19-replay.md) and then start any new forum work explicitly.
+### 提醒与私信
 
-## Replay ticket #17
+| 工具 | 用途 |
+| --- | --- |
+| `scan_unread_notices` | 查看未读提醒并保留未读状态。 |
+| `mark_unread_notices_read` | 经确认后，将该账号的全部未读提醒标为已读。 |
+| `list_private_conversations` | 查看一对一私信会话列表，保持会话未读状态。 |
+| `open_private_conversation` | 打开与指定会员的会话。论坛可能将其中的私信标为已读。 |
+| `send_private_message` | 确认收件人和内容后，向指定会员发送私信。 |
 
-Run this from a clean checkout with Node.js 26.x, npm, Git, and OpenSSL available.
+### 签到与红包
 
-```sh
-npm ci --engine-strict && npm run test:e2e
-```
+| 工具 | 用途 |
+| --- | --- |
+| `read_daily_attendance` | 查看当天的签到状态。 |
+| `check_in_daily` | 执行当天的签到并查询结果。 |
+| `inspect_red_packet` | 查看每日红包、主题红包或自己的红包奖励记录。 |
+| `claim_red_packet` | 领取可领的每日红包、主题红包或指定链接的奖励红包。 |
 
-The replay creates temporary credentials and a TLS certificate for a fictional HTTPS forum listening on `127.0.0.1`. It launches two independent harness clients over stdio with explicit fixture configuration. It writes `artifacts/ticket-17.json` with the candidate and SDK revisions, fixture source hash and starting state, expected and observed ordered requests and counts, and the result received by the original caller. Raw HTTP and stdio traffic, private configuration values, and TLS keys stay out of the artifact. A failed case exits with a nonzero status.
+### 购买与附件
+
+| 工具 | 用途 |
+| --- | --- |
+| `assess_paid_thread_purchase` | 查看付费主题的访问状态和购买条件，评估当前报价与可用余额。 |
+| `buy_paid_thread` | 在授权的天使币上限内购买指定主题，并核实首帖的访问权限。 |
+| `inspect_seller_attachment_access` | 查看指定附件的访问权限或卖家报价。 |
+| `buy_seller_attachment` | 经确认后，在授权的天使币上限内购买指定附件的访问权限。 |
+| `deliver_forum_attachment` | 获取已能访问的指定附件。遇到外部下载地址时，按[客户端配置](docs/ticket-31-replay.md)返回下载地址或原帖链接。 |
+
+购买前会检查最新报价、天使币（`tsb`）可用余额和授权上限。你可以为某次购买指定 `oneTimeCap`，也可以在账号配置里设定 `defaultPurchaseCap` 作为每笔购买的默认上限。附件下载遇到金额不明的扣费提示时会停止。
+
+### 账号与登录
+
+| 工具 | 用途 |
+| --- | --- |
+| `list_approved_accounts` | 列出当前客户端获准使用的账号别名和论坛 UID。 |
+| `read_spendable_balance` | 查询指定账号当前可用的天使币余额。 |
+| `recover_sign_in` | 按需尝试普通登录，或导入本地浏览器会话并核实账号 UID。 |
+
+## 安装与配置
+
+在 POSIX 系统上使用 Node.js 26.x。在本仓库的源码目录运行 `npm ci --engine-strict`。
+
+1. 在仓库外创建仅自己可访问的目录，保存以下两个 JSON 文件。用 `chmod 600 accounts.json approvals.json` 限制文件权限，并在本地编辑器中填写账号资料。
+
+   **`accounts.json`**
+
+   ```json
+   {
+     "origin": "https://forum.example.org",
+     "accounts": {
+       "A": {
+         "uid": "101",
+         "loginField": "username",
+         "identifier": "在本地填写",
+         "password": "在本地填写"
+       }
+     }
+   }
+   ```
+
+   `origin` 填论坛的 HTTPS 源地址，省略路径和末尾斜杠。`uid` 填会员数字 UID 的字符串。`loginField` 可用 `username`、`email` 或 `uid`。如果账号设有安全提问，在该账号下添加 `question`，填写字符串形式的 `id`（`"1"` 至 `"7"`）和 `answer`。
+
+   **`approvals.json`**
+
+   ```json
+   { "accounts": ["A"] }
+   ```
+
+2. 在客户端中添加 stdio MCP 服务。启动命令填 Node 可执行文件的绝对路径，参数填本仓库 `src/stdio.mjs` 的绝对路径。给服务进程设置以下环境变量。
+
+   | 变量 | 值 |
+   | --- | --- |
+   | `TSDM_ACCOUNT_POOL` | `accounts.json` 的绝对路径。 |
+   | `TSDM_HARNESS_APPROVALS` | 当前客户端专用的 `approvals.json` 绝对路径。 |
+   | `TSDM_SIGN_IN_DIR` | 可选。用于[浏览器登录恢复](docs/ticket-19-replay.md)的私有目录绝对路径，权限为 `0700`。 |
+
+3. 重启客户端的 MCP 服务，然后调用 `list_approved_accounts` 检查账号列表。没有授权文件或授权列表为空时，返回空列表。多个客户端可以共用账号配置文件，各自使用独立的授权文件和登录会话。详见[多客户端配置](docs/ticket-18-replay.md)。
+
+## 测试
+
+安装依赖并准备好 Git 和 OpenSSL 后，运行 `npm run test:e2e`，在本地模拟论坛上验证基本账号操作。完整的 v1 端到端测试及报告生成方式见[测试文档](docs/v1-qualification.md)。
