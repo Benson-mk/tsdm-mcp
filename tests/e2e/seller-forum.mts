@@ -1,40 +1,49 @@
 import { randomBytes } from 'node:crypto';
+import type { ForumRoute } from './forum.mjs';
 
 export const threadId = '84';
-export const offers = {
+export type OfferId = '511' | '512' | '513' | '514' | '515' | '516' | '517' | '518';
+export type Buyer = 'A' | 'B';
+type Offer = { price: number | null; credit?: string };
+type Payment = { actor: Buyer; threadId: typeof threadId; aid: OfferId; price: number };
+export const offers: Record<OfferId, Offer> = {
   '511': { price: 12 }, '512': { price: 12 }, '513': { price: 9 }, '514': { price: 8 },
   '515': { price: 8, credit: '威望' }, '516': { price: 10 }, '517': { price: null }, '518': { price: 8 },
 };
+function isOfferId(aid: string | null): aid is OfferId {
+  return aid !== null && Object.hasOwn(offers, aid);
+}
+
 export const initialWallets = { A: 30, B: 80 };
-const html = (text) => text.replaceAll('&', '&amp;');
-const quotePath = (aid) => `/forum.php?mod=misc&action=attachpay&aid=${aid}&tid=${threadId}`;
+const html = (text: string) => text.replaceAll('&', '&amp;');
+const quotePath = (aid: OfferId) => `/forum.php?mod=misc&action=attachpay&aid=${aid}&tid=${threadId}`;
 const source = `/forum.php?mod=viewthread&tid=${threadId}`;
-const memberMarker = (uid) => `<script>var discuz_uid = '${uid}';</script>`;
+const memberMarker = (uid: string) => `<script>var discuz_uid = '${uid}';</script>`;
 
 export function createSellerFixture() {
   const wallets = { ...initialWallets };
-  const access = { A: new Set(['518']), B: new Set() };
-  const formHashes = new Map();
-  const initialPrices = Object.fromEntries(Object.entries(offers).map(([id, { price }]) => [id, price]));
-  const prices = { ...initialPrices };
-  const payments = [];
-  const privateValues = [];
-  let preflightChange;
-  let hold;
-  let loss;
+  const access = { A: new Set<OfferId>(['518']), B: new Set<OfferId>() };
+  const formHashes = new Map<string | null, { aid: OfferId; formhash: string; price: number | null }>();
+  const offerIds = Object.keys(offers).filter(isOfferId);
+  const prices = new Map(offerIds.map((id) => [id, offers[id].price]));
+  const payments: Payment[] = [];
+  const privateValues: string[] = [];
+  let preflightChange: { aid: OfferId; price: number; remaining: number } | undefined;
+  let hold: { aid: OfferId; entered: PromiseWithResolvers<void>; released: PromiseWithResolvers<void> } | undefined;
+  let loss: { aid: OfferId; interruptReadback: boolean } | undefined;
   let interruptReadback = false;
 
-  function signed(aid, uid) {
+  function signed(aid: OfferId, uid: string) {
     const secret = randomBytes(10).toString('hex');
     const value = btoa(`${aid}|${secret}|1700000000|${uid}|${threadId}`);
     privateValues.push(value);
     return `/forum.php?mod=attachment&aid=${encodeURIComponent(value)}`;
   }
-  const filename = (id) => `fixture-${id}.txt`;
-  const row = (id, href, available) => `<dl class="tattl"><dd><p class="attnm"><a${available ? ` id="aid${id}"` : ''} href="${html(href)}">${filename(id)}</a></p></dd></dl>`;
+  const filename = (id: OfferId) => `fixture-${id}.txt`;
+  const row = (id: OfferId, href: string, available: boolean) => `<dl class="tattl"><dd><p class="attnm"><a${available ? ` id="aid${id}"` : ''} href="${html(href)}">${filename(id)}</a></p></dd></dl>`;
 
-  async function handleRoute({ request, url, response, actor, uid, session, record, answer }) {
-    if (!Object.hasOwn(access, actor)) return false;
+  async function handleRoute({ request, url, response, actor, uid, session, record, answer }: ForumRoute) {
+    if (actor !== 'A' && actor !== 'B') return false;
     const q = url.searchParams;
     if (url.pathname === '/home.php' && q.get('ac') === 'credit' && q.get('op') === 'base') {
       record('seller-wallet', { tsb: wallets[actor] });
@@ -58,19 +67,19 @@ export function createSellerFixture() {
         return true;
       }
       answer({ ok: 1, type: 'thread', schema: 23, uid, thread: { tid: threadId }, posts: [{
-        body_html: Object.keys(offers).map((aid) => row(aid, access[actor].has(aid) ? signed(aid, uid) : quotePath(aid), access[actor].has(aid))).join(''),
+        body_html: offerIds.map((aid) => row(aid, access[actor].has(aid) ? signed(aid, uid) : quotePath(aid), access[actor].has(aid))).join(''),
       }] });
       return true;
     }
     if (q.get('action') !== 'attachpay') return false;
     if (request.method === 'GET') {
       const aid = q.get('aid');
-      if (!offers[aid]) return false;
+      if (!isOfferId(aid)) return false;
       if (preflightChange?.aid === aid && preflightChange.remaining-- === 0) {
-        prices[aid] = preflightChange.price;
+        prices.set(aid, preflightChange.price);
         preflightChange = undefined;
       }
-      const price = prices[aid];
+      const price = prices.get(aid) ?? null;
       const formhash = randomBytes(12).toString('hex');
       privateValues.push(formhash);
       formHashes.set(session, { aid, formhash, price });
@@ -86,15 +95,16 @@ export function createSellerFixture() {
     const aid = form.get('aid');
     const proof = formHashes.get(session);
     formHashes.delete(session);
-    const exactForm = proof?.aid === aid && proof.formhash === form.get('formhash') && form.get('referer') === source &&
+    const exactForm = proof !== undefined && proof.aid === aid && proof.formhash === form.get('formhash') && form.get('referer') === source &&
       form.get('paysubmit') === 'true' && [...form.keys()].sort().join(',') === 'aid,formhash,paysubmit,referer';
-    if (!exactForm || access[actor].has(aid) || proof.price !== prices[aid] || wallets[actor] < proof.price) {
+    if (!exactForm || !isOfferId(aid) || proof.price === null || access[actor].has(aid) ||
+        proof.price !== prices.get(aid) || wallets[actor] < proof.price) {
       record('seller-payment', { threadId, aid, exactForm, outcome: 'refused' });
       answer({ ok: 0 }, 403);
       return true;
     }
     const lost = loss?.aid === aid;
-    if (lost) {
+    if (lost && loss) {
       interruptReadback = loss.interruptReadback;
       loss = undefined;
     }
@@ -115,15 +125,15 @@ export function createSellerFixture() {
 
   return {
     handleRoute, privateValues,
-    changeAtPreflight(aid, price) { preflightChange = { aid, price, remaining: 1 }; },
-    losePaymentResponse(aid, { interruptReadback = false } = {}) { loss = { aid, interruptReadback }; },
-    holdPayment(aid) {
-      const entered = Promise.withResolvers();
-      const released = Promise.withResolvers();
+    changeAtPreflight(aid: OfferId, price: number) { preflightChange = { aid, price, remaining: 1 }; },
+    losePaymentResponse(aid: OfferId, { interruptReadback = false } = {}) { loss = { aid, interruptReadback }; },
+    holdPayment(aid: OfferId) {
+      const entered = Promise.withResolvers<void>();
+      const released = Promise.withResolvers<void>();
       hold = { aid, entered, released };
       return { entered: entered.promise, release: released.resolve };
     },
     snapshot() { return { wallets: { ...wallets }, access: { A: [...access.A].sort(), B: [...access.B].sort() },
-      payments: [...payments], prices: { ...prices } }; },
+      payments: [...payments], prices: Object.fromEntries(prices) }; },
   };
 }

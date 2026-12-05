@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { startForum } from './forum.mjs';
 import { observeToolResult, startHarness, writePrivateJson } from './harness.mjs';
-import { createSellerFixture, threadId } from './seller-forum.mjs';
+import { createSellerFixture, threadId } from './seller-forum.mts';
 
 const digest = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const identity = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
@@ -122,7 +122,7 @@ finally {
 const observed = { orderedRequests: forum?.requests ?? null, counts: forum ? counts(forum.requests) : null,
   caller: actual, state: seller.snapshot() };
 const verdict = !failed && isDeepStrictEqual(expected, observed) ? 'pass' : 'fail';
-const files = Object.fromEntries(await Promise.all(['forum.mjs', 'harness.mjs', 'seller-forum.mjs', 'replay-32.mjs']
+const files = Object.fromEntries(await Promise.all(['forum.mjs', 'harness.mjs', 'seller-forum.mts', 'replay-32.mjs']
   .map(async (name) => [name, digest(await readFile(new URL(name, import.meta.url)))])));
 const saved = await writeReplayEvidence('artifacts/ticket-32.json', { ticket: 32, candidate: { revision: identity, dirty },
   sdk: { version: sdk.version, integrity: lock.packages['node_modules/tsdm-sdk'].integrity }, fixture: { files, reset },

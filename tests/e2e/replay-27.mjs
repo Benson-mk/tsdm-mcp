@@ -1,4 +1,4 @@
-import { createSellerFixture } from './seller-forum.mjs';
+import { createSellerFixture } from './seller-forum.mts';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -18,7 +18,7 @@ const fixture = createPacketFixture();
 const approvals = { H1: ['A', 'B'], H2: ['A'], 'H1-restart': ['A', 'B'] };
 const report = { ticket: 27, candidate: { revision: git('rev-parse', 'HEAD'), dirty: Boolean(git('status', '--porcelain')) },
   sdk: { version: sdk.version, integrity: lock.packages['node_modules/tsdm-sdk'].integrity },
-  fixture: { sha256: await sha('./packets-forum.mjs'), sharedForumSha256: await sha('./forum.mjs'), sellerSha256: await sha('./seller-forum.mjs'),
+  fixture: { sha256: await sha('./packets-forum.mjs'), sharedForumSha256: await sha('./forum.mjs'), sellerSha256: await sha('./seller-forum.mts'),
     reset: { accounts: { A: '101', B: '202' }, approvals, packetTargets, state: fixture.snapshot() } }, cases: [] };
 const directory = await mkdtemp(join(tmpdir(), 'tsdm-mcp-packets-'));
 const harnesses = new Map();

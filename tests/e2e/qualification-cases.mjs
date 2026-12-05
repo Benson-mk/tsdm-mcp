@@ -116,7 +116,7 @@ export const replays = [
     'lost-payment-response-without-access-retains-marker', 'wire-acknowledgement-with-failed-sdk-readback-remains-unknown',
     'existing-opening-access-does-not-clear-a-different-pending-payment',
   ]],
-  [30, 'seller-forum.mjs', 'Seller payment, competition and restart', [
+  [30, 'seller-forum.mts', 'Seller payment, competition and restart', [
     'existing-access-skips-payment', 'unacceptable-currency-stops', 'missing-terms-stop', 'changed-offer-stops-before-payment',
     'competing-harnesses-pay-once-after-equal-cap', 'H2-uses-default-on-different-target',
     'lost-payment-reply-preserves-unknown-acknowledgement', 'restart-does-not-repeat-payment', 'new-session-inspects-original-buyer-access',
