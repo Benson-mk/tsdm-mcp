@@ -43,14 +43,14 @@ export const replays = [
       'H1-continues-on-its-original-session', 'member-completes-browser-sign-in-as-A/H2', 'H2-verifies-its-own-import',
       'H2-new-work-uses-its-own-session', 'launch-unapproved-H3', 'unapproved-harness-receives-no-handoff-or-access'),
   ]],
-  [20, 'discovery-forum.mjs', 'Pagination and exact post citation', [
+  [20, 'discovery-forum.mts', 'Pagination and exact post citation', [
     'browse-board-first-page', 'follow-board-page-two', 'start-deliberate-search', 'continue-offered-search-page', 'read-selected-discussion',
     'follow-thread-to-later-posts', 'open-exact-post-citation', 'reject-permalink-redirect-to-other-thread',
     'A-denied-and-B-never-requested', 'same-thread-accessible-when-B-explicitly-selected', 'search-position-stays-with-acting-account',
     'interrupt-page-read-without-harness-receipt', 'restart-without-automatic-reads', 'resume-saved-thread-position-shows-current-content',
     'fresh-read-reports-the-page-the-forum-served', 'resume-saved-search-without-resubmitting',
   ]],
-  [21, 'favorites-forum.mjs', 'Save, reopen and inspect favorites', [
+  [21, 'favorites-forum.mts', 'Save, reopen and inspect favorites', [
     'save-board-as-A', 'list-A-board-favorites', 'reopen-board-from-A-favorites', 'save-thread-as-A', 'list-A-thread-favorites',
     'follow-A-thread-favorites-page-two', 'reopen-thread-from-A-favorites', 'already-saved-distinguished-with-zero-save-posts',
     'B-keeps-its-own-record-for-the-same-thread', 'A-board-save-does-not-appear-in-B-list',

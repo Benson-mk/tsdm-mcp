@@ -1,11 +1,17 @@
 import { randomBytes } from 'node:crypto';
-import { createDiscoveryFixture } from './discovery-forum.mjs';
+import type { FavoriteEntry, FavoriteQuery } from 'tsdm-sdk';
+import type { FixtureAccount, ForumRoute } from './forum.mts';
+import { createDiscoveryFixture } from './discovery-forum.mts';
 
-export const initialFavorites = {
+type Kind = FavoriteQuery['kind'];
+type FavoriteRow = Pick<FavoriteEntry, 'recordId' | 'targetId'>;
+export type FixtureFavorites = Record<FixtureAccount, Record<Kind, FavoriteRow[]>>;
+
+export const initialFavorites: FixtureFavorites = {
   A: { forum: [], thread: [{ recordId: '4001', targetId: '40' }] },
   B: { forum: [], thread: [{ recordId: '5202', targetId: '42' }] },
 };
-const targets = {
+const targets: Record<Kind, Partial<Record<string, Omit<FavoriteEntry, 'targetId'>>>> = {
   forum: { 7: { title: 'Night sky', recordId: '701' } },
   thread: {
     40: { title: 'Cloud cover', recordId: '4001' },
@@ -17,7 +23,7 @@ const targets = {
 export function createFavoritesFixture() {
   const discovery = createDiscoveryFixture();
   const favorites = structuredClone(initialFavorites);
-  const formTokens = new Map();
+  const formTokens = new Map<string, string>();
   let dropSave = false;
   let limitPage = false;
 
@@ -25,9 +31,9 @@ export function createFavoritesFixture() {
     snapshot: () => structuredClone(favorites),
     dropNextSaveResponse() { dropSave = true; },
     limitNextThreadContinuation() { limitPage = true; },
-    async handleRoute(context) {
+    async handleRoute(context: ForumRoute) {
       const { request, response, actor, uid, session, url, record, answer } = context;
-      if (!favorites[actor] || url.pathname !== '/home.php') return discovery.handleRoute(context);
+      if ((actor !== 'A' && actor !== 'B') || url.pathname !== '/home.php') return discovery.handleRoute(context);
       const query = url.searchParams;
       const kind = query.get('type');
       if (kind !== 'forum' && kind !== 'thread') return false;
@@ -44,15 +50,17 @@ export function createFavoritesFixture() {
         record('favorites-page', { kind, page, targetIds: pageRows.map(({ targetId }) => targetId) });
         answer({ ok: 1, uid: Number(uid), type: 'favorite', schema: 8, kind, page,
           pages: Math.max(1, rows.length), has_next: Number(page < rows.length), count: rows.length,
-          items: pageRows.map(({ recordId, targetId }) => ({
-            favid: recordId, id: targetId, idtype: kind === 'forum' ? 'fid' : 'tid', kind,
-            title: targets[kind][targetId].title,
-          })) });
+          items: pageRows.map(({ recordId, targetId }) => {
+            const target = targets[kind][targetId];
+            if (!target) throw new Error('Favorite fixture row refers to an unknown target');
+            return { favid: recordId, id: targetId, idtype: kind === 'forum' ? 'fid' : 'tid', kind, title: target.title };
+          }) });
         return true;
       }
       const targetId = query.get('id');
+      const target = targetId !== null && Object.hasOwn(targets[kind], targetId) ? targets[kind][targetId] : undefined;
       if (query.get('mod') !== 'spacecp' || query.get('ac') !== 'favorite' ||
-          query.has('op') || !Object.hasOwn(targets[kind], targetId ?? '')) return false;
+          query.has('op') || targetId === null || !target) return false;
       const existing = rows.some((row) => row.targetId === targetId);
       const handlekey = kind === 'forum' ? 'favoriteforum' : 'k_favorite';
       const formKey = `${session}/${kind}/${targetId}`;
@@ -85,7 +93,7 @@ export function createFavoritesFixture() {
         answer({ ok: 0, uid: Number(uid) }, 403);
         return true;
       }
-      const { recordId } = targets[kind][targetId];
+      const { recordId } = target;
       rows.push({ recordId, targetId });
       record('favorite-save', { kind, targetId, effect: dropSave ? 'stored-response-dropped' : 'stored' });
       if (dropSave) {

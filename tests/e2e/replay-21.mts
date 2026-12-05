@@ -4,78 +4,100 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { startForum } from './forum.mts';
+import type { FavoriteEffectResult, FavoriteEntry, FavoriteQuery } from 'tsdm-sdk';
+import { z } from 'zod';
+import { startForum, type ForumRequest, type FixtureAccount } from './forum.mts';
 import { observeToolResult, startHarness, writePrivateJson } from './harness.mts';
-import { createFavoritesFixture, initialFavorites } from './favorites-forum.mjs';
+import { createFavoritesFixture, initialFavorites, type FixtureFavorites } from './favorites-forum.mts';
+
+type Kind = FavoriteQuery['kind'];
+type FavoriteLink = FavoriteEntry & { url: string };
+type Payload = Record<string, unknown>;
+type Observation<Data extends Payload> = { outcome: 'tool-result'; isError: boolean; data: Data } | {
+  outcome: 'missing-prior-result' | 'harness-call-failed' | 'unexpected-tool-result' | 'connected';
+};
+type Evidence = { orderedRequests: ForumRequest[]; counts: ReturnType<typeof counts>; harnessResult: Observation<Payload> };
+type ReplayCase = { id: string; harness: 'H1'; input: Payload | null; faultPoint: string | null; expected: Evidence; observed: Evidence; verdict: 'pass' | 'fail' };
 
 const reportPath = 'artifacts/ticket-21.json';
-const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
-const hash = async (file) => createHash('sha256').update(await readFile(new URL(file, import.meta.url))).digest('hex');
-const sdk = JSON.parse(await readFile('node_modules/tsdm-sdk/package.json', 'utf8'));
-const lock = JSON.parse(await readFile('package-lock.json', 'utf8'));
+const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8' }).trim();
+const hash = async (file: string) => createHash('sha256').update(await readFile(new URL(file, import.meta.url))).digest('hex');
+const sdk = z.object({ version: z.string() }).parse(JSON.parse(await readFile('node_modules/tsdm-sdk/package.json', 'utf8')));
+const lock = z.object({ packages: z.object({ 'node_modules/tsdm-sdk': z.object({ integrity: z.string() }) }) })
+  .parse(JSON.parse(await readFile('package-lock.json', 'utf8')));
 const report = {
   ticket: 21,
   candidate: { revision: git('rev-parse', 'HEAD'), dirty: Boolean(git('status', '--porcelain')) },
   sdk: { version: sdk.version, integrity: lock.packages['node_modules/tsdm-sdk'].integrity },
-  fixture: { sha256: await hash('./favorites-forum.mjs'), sharedForumSha256: await hash('./forum.mts'),
-    discoverySha256: await hash('./discovery-forum.mjs'), reset: { favorites: initialFavorites,
+  fixture: { files: { 'favorites-forum.mts': await hash('./favorites-forum.mts'), 'replay-21.mts': await hash('./replay-21.mts'),
+    'discovery-forum.mts': await hash('./discovery-forum.mts'), 'forum.mts': await hash('./forum.mts'), 'harness.mts': await hash('./harness.mts') }, reset: { favorites: initialFavorites,
       accounts: { A: { uid: '101' }, B: { uid: '202' } }, approvals: { H1: ['A', 'B'] }, signedInSessions: 0 } },
-  cases: [],
 };
+const cases: ReplayCase[] = [];
+let setupFailure: string | undefined;
+let unexpectedStderr: true | undefined;
+let finalFavorites: FixtureFavorites | undefined;
 const directory = await mkdtemp(join(tmpdir(), 'tsdm-mcp-favorites-'));
 const fixture = createFavoritesFixture();
-let forum;
-let pool;
-let harness;
-const request = (operation, actor, facts = {}) => ({
+let forum: Awaited<ReturnType<typeof startForum>> | undefined;
+let pool: string;
+let harness: Awaited<ReturnType<typeof startHarness>> | undefined;
+const request = (operation: string, actor: FixtureAccount | 'guest', facts: Payload = {}): ForumRequest => ({
   operation, method: ['login-submit', 'favorite-save'].includes(operation) ? 'POST' : 'GET', actor, ...facts,
 });
-const status = (actor) => request('status', actor, { identity: actor });
-const signIn = (actor) => [status('guest'), request('login-form', 'guest'), request('login-submit', actor), status(actor)];
-const form = (actor, kind, targetId, existing = false) => request('favorite-form', actor, { kind, targetId, existing });
-const write = (actor, kind, targetId, effect = 'stored') => request('favorite-save', actor, { kind, targetId, effect });
-const page = (actor, kind, page, ...targetIds) => request('favorites-page', actor, { kind, page, targetIds });
-const counts = (requests) => ({
+const status = (actor: FixtureAccount | 'guest') => request('status', actor, { identity: actor });
+const signIn = (actor: FixtureAccount) => [status('guest'), request('login-form', 'guest'), request('login-submit', actor), status(actor)];
+const form = (actor: FixtureAccount, kind: Kind, targetId: string, existing = false) => request('favorite-form', actor, { kind, targetId, existing });
+const write = (actor: FixtureAccount, kind: Kind, targetId: string, effect = 'stored') => request('favorite-save', actor, { kind, targetId, effect });
+const page = (actor: FixtureAccount, kind: Kind, page: number, ...targetIds: string[]) => request('favorites-page', actor, { kind, page, targetIds });
+const counts = (requests: readonly ForumRequest[]) => ({
   total: requests.length,
   asA: requests.filter(({ actor }) => actor === 'A').length,
   asB: requests.filter(({ actor }) => actor === 'B').length,
   saveSubmissions: requests.filter(({ operation }) => operation === 'favorite-save').length,
-  savesStored: requests.filter(({ operation, effect }) => operation === 'favorite-save' && effect.startsWith('stored')).length,
+  savesStored: requests.filter(({ operation, effect }) => operation === 'favorite-save' && typeof effect === 'string' && effect.startsWith('stored')).length,
   unexpected: requests.filter(({ operation }) => ['unexpected', 'fixture-error'].includes(operation)).length,
 });
-const result = (data, isError = false) => ({ outcome: 'tool-result', isError, data });
-const accountResult = (account, status = 'ok') => ({ status, account, uid: account === 'A' ? '101' : '202' });
-const favorite = (recordId, targetId, title, url) => ({ recordId, targetId, title, url });
-const listResult = (account, kind, page, nextPage, items) => ({ ...accountResult(account), kind, page, nextPage, items });
-const saveResult = (account, kind, targetId, status, recordId) => ({
+const result = <Data extends Payload,>(data: Data, isError = false): Observation<Data> => ({ outcome: 'tool-result', isError, data });
+const accountResult = (account: FixtureAccount, status: 'ok' | FavoriteEffectResult['kind'] = 'ok') => ({ status, account, uid: account === 'A' ? '101' : '202' });
+const favorite = (recordId: string, targetId: string, title: string, url: string): FavoriteLink => ({ recordId, targetId, title, url });
+const listResult = (account: FixtureAccount, kind: Kind, page: number, nextPage: number | null, items: FavoriteLink[]) => ({ ...accountResult(account), kind, page, nextPage, items });
+const saveResult = (account: FixtureAccount, kind: Kind, targetId: string, status: FavoriteEffectResult['kind'], recordId?: string) => ({
   ...accountResult(account, status), kind, targetId, ...(recordId && { recordId }),
 });
-const inspection = (account, targetId, entry) => ({
+const inspection = (account: FixtureAccount, targetId: string, entry?: FavoriteLink) => ({
   ...accountResult(account), kind: 'thread', targetId, present: Boolean(entry), ...(entry && { favorite: entry }),
 });
 
-async function launch(name) {
+async function launch(name: string) {
+  if (!forum) throw new Error('Fictional forum has not started');
   harness = await startHarness({ name, pool, directory, certificate: forum.certificate, approvals: report.fixture.reset.approvals.H1 });
 }
 async function closeHarness() {
   if (!harness) return;
   await harness.close();
-  if (harness.stderrBytes()) report.unexpectedStderr = true;
+  if (harness.stderrBytes()) unexpectedStderr = true;
   harness = undefined;
 }
-const tool = (name, input, expected, isError = false) => async () => input
-  ? observeToolResult(await harness.call(name, input), expected, isError)
-  : { outcome: 'missing-prior-result' };
-async function runCase(id, input, orderedRequests, harnessResult, invoke, faultPoint = null) {
+const tool = <Data extends Payload,>(name: string, input: Payload | undefined, expected: Data, isError = false) =>
+  async (): Promise<Observation<Data>> => {
+    if (!input) return { outcome: 'missing-prior-result' };
+    if (!harness) return { outcome: 'harness-call-failed' };
+    return observeToolResult(await harness.call(name, input), expected, isError).outcome === 'tool-result'
+      ? result(expected, isError) : { outcome: 'unexpected-tool-result' };
+  };
+async function runCase<Data extends Payload>(id: string, input: Payload | null, orderedRequests: ForumRequest[],
+  harnessResult: Observation<Data>, invoke: () => Promise<Observation<Data>>, faultPoint: string | null = null) {
+  if (!forum) throw new Error('Fictional forum has not started');
   const start = forum.requests.length;
-  let result;
+  let result: Observation<Data>;
   try { result = await invoke(); } catch { result = { outcome: 'harness-call-failed' }; }
   const expected = { orderedRequests, counts: counts(orderedRequests), harnessResult };
   const observedRequests = forum.requests.slice(start);
   const observed = { orderedRequests: observedRequests, counts: counts(observedRequests), harnessResult: result };
-  report.cases.push({ id, harness: 'H1', input, faultPoint, expected, observed,
+  cases.push({ id, harness: 'H1', input, faultPoint, expected, observed,
     verdict: isDeepStrictEqual(expected, observed) ? 'pass' : 'fail' });
-  return result.data;
+  return 'data' in result ? result.data : undefined;
 }
 
 try {
@@ -116,7 +138,7 @@ try {
   const threadList = await runCase('list-A-thread-favorites', threadListInput, [status('A'), page('A', 'thread', 1, '40')],
     result(firstPage), tool('list_forum_favorites', threadListInput, firstPage));
   const aThreadFavorite = favorite('4201', '42', 'Fictional stargazing', threadURL);
-  const secondPageInput = threadList && { ...threadListInput, page: threadList.nextPage };
+  const secondPageInput = threadList?.nextPage == null ? undefined : { ...threadListInput, page: threadList.nextPage };
   const secondPage = listResult('A', 'thread', 2, null, [aThreadFavorite]);
   const targetPage = await runCase('follow-A-thread-favorites-page-two', secondPageInput ?? null, [status('A'), page('A', 'thread', 2, '42')],
     result(secondPage), tool('list_forum_favorites', secondPageInput, secondPage));
@@ -176,24 +198,25 @@ try {
     status('A'), page('A', 'thread', 1, '40'), request('favorites-limited', 'A', { kind: 'thread', page: 2 }),
   ], result(limited, true), tool('inspect_forum_favorite', missingInput, limited, true), 'page two returns HTTP 429');
 } catch {
-  report.setupFailure = 'fictional replay failed outside a tool call';
+  setupFailure = 'fictional replay failed outside a tool call';
 } finally {
-  report.fixture.finalFavorites = fixture.snapshot();
+  finalFavorites = fixture.snapshot();
   await closeHarness();
   if (forum) await forum.close();
   await rm(directory, { recursive: true, force: true });
 }
-report.fixture.expectedFinalFavorites = {
+const expectedFinalFavorites: FixtureFavorites = {
   A: { forum: [{ recordId: '701', targetId: '7' }], thread: [
     { recordId: '4001', targetId: '40' }, { recordId: '4201', targetId: '42' }, { recordId: '4301', targetId: '43' },
   ] },
   B: { forum: [], thread: [{ recordId: '5202', targetId: '42' }] },
 };
-report.verdict = report.cases.length === 16 && !report.setupFailure && !report.unexpectedStderr &&
-  isDeepStrictEqual(report.fixture.expectedFinalFavorites, report.fixture.finalFavorites) &&
-  report.cases.every(({ verdict }) => verdict === 'pass') ? 'pass' : 'fail';
+const verdict = cases.length === 16 && !setupFailure && !unexpectedStderr &&
+  isDeepStrictEqual(expectedFinalFavorites, finalFavorites) &&
+  cases.every(({ verdict }) => verdict === 'pass') ? 'pass' : 'fail';
 await mkdir('artifacts', { recursive: true });
-const json = JSON.stringify(report, null, 2);
+const json = JSON.stringify({ ...report, fixture: { ...report.fixture, expectedFinalFavorites, finalFavorites },
+  cases, setupFailure, unexpectedStderr, verdict }, null, 2);
 await writeFile(reportPath, `${forum ? json.replaceAll(forum.origin, 'https://fictional-forum.invalid') : json}\n`);
-console.log(`Ticket #21 replay ${report.verdict}. Evidence written to ${reportPath}.`);
-process.exitCode = report.verdict === 'pass' ? 0 : 1;
+console.log(`Ticket #21 replay ${verdict}. Evidence written to ${reportPath}.`);
+process.exitCode = verdict === 'pass' ? 0 : 1;
