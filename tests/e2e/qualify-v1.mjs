@@ -114,11 +114,13 @@ const fixtureFiles = {
   20: ['replay-20.mts'], 21: ['replay-21.mts', 'discovery-forum.mts'],
   26: ['replay-26', 'forum', 'harness'], 27: ['replay-27', 'forum', 'harness', 'seller-forum'],
   29: ['paid-thread-forum', 'check-in-forum'],
-  30: ['replay-30.mts'], 32: ['forum.mts', 'harness.mts', 'seller-forum.mts', 'replay-32.mjs'],
+  30: ['replay-30.mts'],
+  31: ['forum', 'harness', 'replay-31', 'replay-evidence'],
+  32: ['forum', 'harness', 'seller-forum', 'delivery-forum', 'replay-32', 'replay-evidence'],
 };
 const replayDependencies = {
   19: ['replay-evidence.mjs'], 22: ['send-interruption'], 23: ['send-interruption'],
-  25: ['replay-evidence.mjs'], 31: ['replay-evidence.mjs'], 32: ['replay-evidence.mjs'],
+  25: ['replay-evidence.mjs'],
 };
 
 async function fixtureIdentity(result, revision, ticket, fixtureName, script) {
@@ -284,7 +286,11 @@ function criticalEvidence(ticket, id, observed, input, reset) {
   if (ticket === 32) {
     const purchase = caller?.purchase?.data;
     const delivery = caller?.delivery;
-    return counts.payments === 1 && counts.downloads === 1 && counts.downloadCharges === 0 &&
+    const [payment] = operations(trace, 'seller-payment');
+    const [download] = operations(trace, 'purchased-attachment-download');
+    return payment?.actor === 'A' && download?.actor === 'A' && Boolean(payment.session) &&
+      payment.session === download.session && download.sameSession === true && counts.requestsAsB === 0 &&
+      delivery?.data?.postId === input.delivery.postId && counts.payments === 1 && counts.downloads === 1 && counts.downloadCharges === 0 &&
       purchase?.acknowledgement === 'acknowledged' && purchase.access === 'verified' && purchase.debit === 'unverified' &&
       delivery?.data?.attachmentId === purchase.attachmentId && delivery.data.threadId === purchase.threadId &&
       delivery.data.delivered === true && delivery.received?.byteCount > 0 && /^[a-f0-9]{64}$/.test(delivery.received.sha256) &&
@@ -325,6 +331,7 @@ async function runReplay([ticket, fixtureName, , selectors], journey) {
   if (!safe || !child.quiet || child.stdout !== summary || result.failureOutputSafe === false ||
       result.privacyVerified === false || result.unsafeCallerResult || result.unsafeReceipt ||
       (needsPrivateComparison && (result.privacyVerified !== true || result.failureOutputSafe !== true)) ||
+      (ticket === 32 && result.privacyVerified !== true) ||
       (Array.isArray(scenarios) && scenarios.some((scenario) => scenario?.privacyVerified === false))) {
     journey.failure = 'privacy_or_output_check_failed';
     if (!safe) await writeReplayEvidence(path, failedEvidence(ticket));

@@ -13,7 +13,13 @@ If the download reports that a seller purchase is required or that access is den
 Run from a clean checkout on a POSIX system with Node.js 26.x, npm, Git, and OpenSSL.
 
 ```sh
-npm ci --engine-strict && node tests/e2e/replay-31.mjs
+npm ci --engine-strict
+node tests/e2e/replay-31.mts
+node tests/e2e/replay-32.mts
 ```
 
 The public stdio replay drives the real candidate against a fictional HTTPS forum and a distinct local storage observer. It compares the fixture bytes against the original caller’s decoded bytes using length and SHA-256. It also checks partial retrieval, an unquoted charge, separate H1 and H2 signed results while both act as A, and the source-post fallback for H3. The storage observer records actual requests, credentials and referrers. The report checks zero of each, plus zero charge requests and zero substitutions as B. `artifacts/ticket-31.json` records safe states, request order, counts and caller results. It keeps bytes, signed links, and private controls out of the evidence and captured output.
+
+Replay 32 buys seller access and requests delivery in the same H1 session. Its report at `artifacts/ticket-32.json` records the quote, acknowledgement, access, and debit evidence separately from the received byte count and SHA-256. It compares both values with the controlled file and checks that the evidence omits file bytes and signed links.
+
+For an offline-installed candidate, run `npm run check:generated`, `npm pack --ignore-scripts`, and `npm run qualify:v1 -- ./tsdm-mcp-0.1.0.tgz`. Qualification binds both reports to the archived server and checks the hashes of the replay and its fixtures.

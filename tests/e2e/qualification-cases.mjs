@@ -124,7 +124,7 @@ export const replays = [
     'insufficient-spendable-tsb-stops', 'lost-response-and-readback-leave-exact-purchase-pending',
     'different-attachment-does-not-inherit-pending-purchase-access', 'exact-pending-purchase-access-reconciles-without-paying',
   ]],
-  [31, 'delivery-forum.mjs', 'Attachment delivery, charge stop and requester privacy', [
+  [31, 'delivery-forum.mts', 'Attachment delivery, charge stop and requester privacy', [
     'complete-binary-file-reaches-original-harness', 'partial-retrieval-keeps-verified-access-and-no-bytes',
     'unquoted-download-credit-sends-zero-charges', 'H1-private-result-contains-its-intact-signed-URL',
     'H2-sharing-A-receives-only-its-own-signed-URL', 'harness-without-private-channel-gets-safe-source-post',

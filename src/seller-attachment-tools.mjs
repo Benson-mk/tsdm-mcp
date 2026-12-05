@@ -7,13 +7,12 @@ const id = z.string().regex(/^[1-9]\d*$/);
 const selection = { account: z.string().optional().describe('Select an approved buyer explicitly.'), threadId: id, attachmentId: id };
 const successes = new Set(['purchased', 'already_accessible', 'access_verified', 'locked']);
 const kind = 'seller-attachment';
-const sellerMediaOptions = createForumMediaOptions;
 function reply(data) {
     return { content: [{ type: 'text', text: JSON.stringify(data) }], structuredContent: data,
         ...(!successes.has(data.status) && { isError: true }) };
 }
 async function inspect(options, target) {
-    return createMediaClient(sellerMediaOptions(options)).preparePaidAttachmentPurchase(target);
+    return createMediaClient(createForumMediaOptions(options)).preparePaidAttachmentPurchase(target);
 }
 export function registerSellerAttachmentTools(server, accountAccess, withCreditEffect) {
     server.registerTool('inspect_seller_attachment_access', {
@@ -52,7 +51,7 @@ export function registerSellerAttachmentTools(server, accountAccess, withCreditE
         }, async (options, uid, guard) => {
             const outcome = (status, details) => ({ status, account, uid, ...target, ...details });
             const accessible = () => outcome('already_accessible', { access: 'verified' });
-            const client = createMediaClient(sellerMediaOptions(options, guard.transport({ kind, ...target })));
+            const client = createMediaClient(createForumMediaOptions(options, guard.transport({ kind, ...target })));
             const prepared = await client.preparePaidAttachmentPurchase(target);
             if (prepared.kind === 'already-accessible')
                 return accessible();

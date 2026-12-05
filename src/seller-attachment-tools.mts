@@ -1,7 +1,7 @@
 import type { CreditAccountAccess, WithCreditEffect } from './credit-effects.mjs';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
-import { createMediaClient, type PaidAttachmentPurchaseResult, type MediaClientOptions, type PaidAttachmentTarget, type ReplyClientOptions } from 'tsdm-sdk';
+import { createMediaClient, type PaidAttachmentPurchaseResult, type PaidAttachmentTarget, type ReplyClientOptions } from 'tsdm-sdk';
 import { z } from 'zod';
 import { createForumMediaOptions } from './media-transport.mjs';
 import { oneTimeCapInput, purchaseQuote, readSpendableTsb, resolvePurchaseCap, stopForQuote,
@@ -15,8 +15,6 @@ const successes = new Set(['purchased', 'already_accessible', 'access_verified',
 const kind = 'seller-attachment';
 type SellerAccountAccess = CreditAccountAccess & Pick<ReturnType<typeof createAccountAccess>, 'readDefaultPurchaseCap'>;
 type Attempt = Extract<PaidAttachmentPurchaseResult, { kind: 'purchase-attempted' }>;
-const sellerMediaOptions: (options: ReplyClientOptions, transport?: ReplyClientOptions['transport']) => MediaClientOptions =
-  createForumMediaOptions;
 type PurchaseDetails = Partial<Pick<Attempt, 'acknowledgement' | 'access' | 'debit'>> & {
   effectiveCap?: PurchaseCap | null;
   quote?: PurchaseQuote | null;
@@ -35,7 +33,7 @@ function reply(data: AccountBlock): CallToolResult {
 }
 
 async function inspect(options: ReplyClientOptions, target: PaidAttachmentTarget) {
-  return createMediaClient(sellerMediaOptions(options)).preparePaidAttachmentPurchase(target);
+  return createMediaClient(createForumMediaOptions(options)).preparePaidAttachmentPurchase(target);
 }
 
 export function registerSellerAttachmentTools(server: McpServer, accountAccess: SellerAccountAccess, withCreditEffect: WithCreditEffect) {
@@ -75,7 +73,7 @@ export function registerSellerAttachmentTools(server: McpServer, accountAccess: 
     }, async (options, uid, guard) => {
       const outcome = (status: PurchaseStatus, details?: PurchaseDetails) => ({ status, account, uid, ...target, ...details });
       const accessible = () => outcome('already_accessible', { access: 'verified' });
-      const client = createMediaClient(sellerMediaOptions(options, guard.transport({ kind, ...target })));
+      const client = createMediaClient(createForumMediaOptions(options, guard.transport({ kind, ...target })));
       const prepared = await client.preparePaidAttachmentPurchase(target);
       if (prepared.kind === 'already-accessible') return accessible();
       let effectiveCap: PurchaseCap | null;
