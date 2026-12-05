@@ -9,9 +9,22 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const source = join(root, 'src');
 const generated = join(root, 'artifacts', 'build', 'src');
 const entries = await readdir(source, { recursive: true, withFileTypes: true });
-for (const entry of entries) {
-  if (!entry.isFile() || !entry.name.endsWith('.mts') || entry.name.endsWith('.d.mts')) continue;
-  const runtime = join(relative(source, entry.parentPath), entry.name.replace(/\.mts$/, '.mjs'));
+const runtimes = entries.filter((entry) => entry.isFile() && entry.name.endsWith('.mts') && !entry.name.endsWith('.d.mts'))
+  .map((entry) => join(relative(source, entry.parentPath), entry.name.replace(/\.mts$/, '.mjs')));
+
+if (mode === 'check') {
+  const expected = new Set(runtimes.map((runtime) => join(source, runtime)));
+  for (const directory of [source, join(root, 'tests'), join(root, 'scripts')]) {
+    const files = directory === source ? entries : await readdir(directory, { recursive: true, withFileTypes: true });
+    for (const entry of files) {
+      if (entry.isDirectory() || !/\.(?:js|jsx|mjs|cjs)$/.test(entry.name)) continue;
+      const file = join(entry.parentPath, entry.name);
+      if (!expected.has(file)) throw new Error(`Unexpected JavaScript file ${relative(root, file)}. First-party programs use TypeScript sources.`);
+    }
+  }
+}
+
+for (const runtime of runtimes) {
   const output = join(generated, runtime);
   const destination = join(source, runtime);
   if (mode === 'build') {

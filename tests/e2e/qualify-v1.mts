@@ -131,14 +131,14 @@ function fact(value: unknown, ...path: string[]): unknown {
 }
 
 const inputFiles = new Set((await readdir(new URL('.', import.meta.url), { withFileTypes: true }))
-  .filter(entry => entry.isFile() && /^[\w-]+\.m[jt]s$/.test(entry.name)).map(entry => entry.name));
+  .filter(entry => entry.isFile() && /^[\w-]+\.mts$/.test(entry.name)).map(entry => entry.name));
 
 function replayInput(name: string): string {
-  const stem = name.replace(/\.m[jt]s$/, '');
+  const stem = name.replace(/\.mts$/, '');
   if (!/^[\w-]+$/.test(stem)) throw new Error('Invalid qualification input name');
-  const matches = ['.mjs', '.mts'].map((suffix) => stem + suffix).filter((file) => inputFiles.has(file));
-  if (matches.length !== 1) throw new Error('Missing or ambiguous qualification input');
-  return matches[0];
+  const filename = `${stem}.mts`;
+  if (!inputFiles.has(filename)) throw new Error('Missing qualification input');
+  return filename;
 }
 
 const fixtureFiles: Readonly<Partial<Record<number, readonly string[]>>> = {
@@ -180,7 +180,7 @@ async function fixtureIdentity(
   if (!hasFacts(declared) || required.some((name) => !Object.hasOwn(declared, name))) return null;
   const files: Record<string, string> = {};
   for (const [name, expected] of Object.entries(declared)) {
-    if (!/^[\w-]+\.m[jt]s$/.test(name) || replayInput(name) !== name || typeof expected !== 'string' ||
+    if (!/^[\w-]+\.mts$/.test(name) || replayInput(name) !== name || typeof expected !== 'string' ||
         !sha256Pattern.test(expected) || inputHashes.get(name) !== expected || await sha(`tests/e2e/${name}`) !== expected) return null;
     files[name] = expected;
   }

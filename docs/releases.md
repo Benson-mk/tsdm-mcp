@@ -15,24 +15,35 @@ From a clean checkout, reproduce the package checks with Node.js 26, npm, Git an
 npm ci --engine-strict --ignore-scripts --no-audit --no-fund
 npm run check
 npm run check:generated
+node tests/release-notes.mts
 candidate="$(mktemp -d)"
 version="$(node -p 'require("./package.json").version')"
 npm pack --ignore-scripts --pack-destination "$candidate"
 npm run qualify:v1 -- "$candidate/tsdm-mcp-$version.tgz"
 ```
 
-Run the release-note rehearsal and render a local preview using the manifest from the workflow’s candidate artifact:
+Render a local preview using the manifest from the workflow’s candidate artifact:
 
 ```sh
-node tests/release-notes.mts
 node scripts/prepare-release-notes.mts /absolute/path/to/release.json --preview > RELEASE_NOTES.md
 ```
 
-Run both commands from the repository root with Node.js 26. The preview uses local Git history, the version summary and any recorded qualification for the manifest’s archive digest. Use a checkout with the candidate commit and its preceding stable tags available locally.
+Run the preview from the repository root with Node.js 26. The preview uses local Git history, the version summary and any recorded qualification for the manifest’s archive digest. Use a checkout with the candidate commit and its preceding stable tags available locally.
 
-After changing server TypeScript, run `npm run build` and commit the generated `.mjs` files beside their `.mts` sources under `src/`. `npm run check:generated` compares each generated runtime file byte for byte with fresh compiler output under `artifacts/build/`. The tarball contains the runnable `.mjs` files and bundled runtime dependencies. See the [strict reply migration notes](ticket-35-reply.md) for the development checks.
+After changing server TypeScript, run `npm run build` and commit the generated `.mjs` files beside their `.mts` sources under `src/`. `npm run check:generated` compares those files byte for byte with compiler output and checks for extra JavaScript under `src/`, `tests/`, and `scripts/`. The tarball contains the runnable `.mjs` files and bundled runtime dependencies.
 
-The report is written to `artifacts/v1-qualification.json`. Keep release notes and evidence outside the package payload so recording qualification leaves the candidate archive unchanged.
+To retain a separate consumer installation for inspection, install the same archive into a new empty npm project. From the checkout, the commands above set `candidate` and `version`.
+
+```sh
+archive="$candidate/tsdm-mcp-$version.tgz"
+consumer="$(mktemp -d)"
+printf '{"private":true}\n' > "$consumer/package.json"
+npm install --prefix "$consumer" --offline --engine-strict --ignore-scripts --no-audit --no-fund --save-exact "$archive"
+```
+
+Use the same harness account and approval files for both launch commands. To compare tool contracts with the pre-migration checkout (`d460561`), capture `serverInfo` from `initialize`, send `notifications/initialized`, then capture the complete `tools/list` result. Use `node <checkout>/src/stdio.mjs` for checkout launches and `"$consumer/node_modules/.bin/tsdm-mcp"` for the installed launch. Compare the server identity and complete tool definitions, including schemas and annotations.
+
+The report is written to `artifacts/v1-qualification.json`. Retain the archive and report together. Compare the archive’s SHA-256 with `candidate.archive.sha256` and the reported fixture and replay hashes with the files in the reported Git revision. Keep release notes and evidence outside the package payload so recording qualification leaves the candidate archive unchanged.
 
 ## Publish from a version tag
 
