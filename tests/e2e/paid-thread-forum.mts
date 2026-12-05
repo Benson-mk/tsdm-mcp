@@ -1,9 +1,27 @@
 import { randomBytes } from 'node:crypto';
+import type { ForumRoute } from './forum.mjs';
+
+export type Buyer = 'A' | 'B';
+export type TargetId = '42' | '43' | '44' | '45' | '46' | '47' | '48' | '49';
+export type PaymentOutcome = 'acknowledged' | 'held' | 'dropped' | 'dropped-without-access' | 'acknowledged-with-readback-loss';
+type Credit = { id: number; title: string; unit: string };
+type Target = { postId: string; price: number | null; credit: Credit; prior?: { uid: string; price: number }; accessible?: Buyer[] };
+type Payment = { actor: Buyer; threadId: TargetId; postId: string; debitTsb: number };
+type Form = { threadId: TargetId; formhash: string; price: number; number: number };
+type Plan = { outcome: PaymentOutcome; held: boolean; arrived: PromiseWithResolvers<void>; release: PromiseWithResolvers<void> };
+
+export function isBuyer(actor: string): actor is Buyer {
+  return actor === 'A' || actor === 'B';
+}
+
+function isTargetId(value: string | null): value is TargetId {
+  return value !== null && Object.hasOwn(targets, value);
+}
 
 const tsb = { id: 7, title: '天使币', unit: '' };
 const other = { id: 8, title: '威望', unit: '' };
 const prior = { uid: '303', price: 8 };
-export const targets = {
+export const targets: Record<TargetId, Target> = {
   '42': { postId: '401', price: 10, prior, credit: tsb },
   '43': { postId: '431', price: 10, credit: tsb },
   '44': { postId: '441', price: 12, credit: tsb },
@@ -18,20 +36,19 @@ const bankSavings = { A: 700, B: 800 };
 
 export function createPaidThreadFixture() {
   const wallets = { ...initialWallets };
-  const privateValues = [];
-  const payments = [];
-  const forms = new Map();
-  const plans = new Map();
-  const offers = new Map();
-  let secondOfferPrice;
-  const interruptReadback = new Set();
-  let changedPrice;
-  let threadReadsUntilChange;
+  const privateValues: string[] = [];
+  const payments: Payment[] = [];
+  const forms = new Map<string | null, Form>();
+  const plans = new Map<Buyer, Plan>();
+  const offers = new Map<string, number>();
+  let secondOfferPrice: number | undefined;
+  const interruptReadback = new Set<Buyer>();
+  let changedQuote: { price: number; readsRemaining: number } | undefined;
   let structuredHistory = false;
 
-  async function handleRoute({ request, response, url, actor, session, uid, record, answer }) {
+  async function handleRoute({ request, response, url, actor, session, uid, record, answer }: ForumRoute) {
     const query = url.searchParams;
-    if (!Object.hasOwn(wallets, actor)) return false;
+    if (!isBuyer(actor)) return false;
     if (url.pathname === '/plugin.php' && query.get('action') === 'status' && structuredHistory) {
       record('status', { identity: actor });
       answer({ ok: 1, uid, version: '4.0.0', api: 4, v4: 1, thread_lists: ['payments'], credit_pages: ['credit_base'] });
@@ -44,7 +61,7 @@ export function createPaidThreadFixture() {
       return true;
     }
     const action = query.get('action');
-    if (['withdraw', 'transfer'].includes(action)) {
+    if (action === 'withdraw' || action === 'transfer') {
       record(action);
       answer({ ok: 0 }, 403);
       return true;
@@ -53,15 +70,15 @@ export function createPaidThreadFixture() {
     const fields = action === 'pay' && request.method === 'POST'
       ? new URLSearchParams((await Array.fromAsync(request)).join('')) : null;
     const threadId = fields?.get('tid') ?? query.get('tid');
+    if (!isTargetId(threadId)) return false;
     const item = targets[threadId];
-    if (!item) return false;
     const { postId, credit } = item;
     const offerKey = `${session}:${threadId}`;
     let price = secondOfferPrice !== undefined && offers.get(offerKey) === 1 ? secondOfferPrice : item.price;
-    if (threadReadsUntilChange === 0) price = changedPrice;
+    if (changedQuote?.readsRemaining === 0) price = changedQuote.price;
     const access = Boolean(item.accessible?.includes(actor) || payments.some((entry) => entry.threadId === threadId && entry.actor === actor));
     if (query.get('mod') === 'viewthread') {
-      if (threadReadsUntilChange > 0) threadReadsUntilChange--;
+      if (changedQuote && changedQuote.readsRemaining > 0) changedQuote.readsRemaining--;
       const responseLost = interruptReadback.delete(actor);
       record('paid-thread', { threadId, postId, price, access, ...(responseLost && { responseLost }) });
       if (responseLost) {
@@ -92,11 +109,11 @@ export function createPaidThreadFixture() {
       answer(`<div id="return_pay"><table class="list"><thead><tr><td>用户名</td><td>时间</td><td>${credit.title}</td></tr></thead>${historyRow}</table></div>`);
       return true;
     }
-    if (action !== 'pay') return false;
+    if (action !== 'pay' || price === null) return false;
     if (fields) {
       const form = forms.get(session);
       forms.delete(session);
-      const valid = form?.threadId === threadId && form?.formhash === fields.get('formhash') &&
+      const valid = form !== undefined && form.threadId === threadId && form.formhash === fields.get('formhash') &&
         fields.get('paysubmit') === 'true' && fields.get('handlekey') === 'pay' && query.get('paysubmit') === 'yes';
       const planned = plans.get(actor);
       plans.delete(actor);
@@ -121,8 +138,7 @@ export function createPaidThreadFixture() {
     const number = (offers.get(offerKey) ?? 0) + 1;
     offers.set(offerKey, number);
     const quote = price;
-    changedPrice = undefined;
-    threadReadsUntilChange = undefined;
+    changedQuote = undefined;
     const insufficient = spendable < quote;
     record('paid-thread-offer', { threadId, postId, price: quote, refused: insufficient });
     if (insufficient) {
@@ -141,12 +157,12 @@ export function createPaidThreadFixture() {
     return true;
   }
   return { handleRoute, privateValues,
-    setWallet(actor, balance) { wallets[actor] = balance; },
-    changeNextQuote(price) { changedPrice = price; threadReadsUntilChange = 1; },
-    changePreflightPrice(value) { secondOfferPrice = value; },
-    plan(actor, outcome, held = false) {
-      const arrived = Promise.withResolvers();
-      const release = Promise.withResolvers();
+    setWallet(actor: Buyer, balance: number) { wallets[actor] = balance; },
+    changeNextQuote(price: number) { changedQuote = { price, readsRemaining: 1 }; },
+    changePreflightPrice(value: number) { secondOfferPrice = value; },
+    plan(actor: Buyer, outcome: PaymentOutcome, held = false) {
+      const arrived = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
       plans.set(actor, { outcome, held, arrived, release });
       return { arrived: arrived.promise, release: release.resolve };
     },

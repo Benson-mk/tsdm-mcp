@@ -21,7 +21,7 @@ npm pack --ignore-scripts --pack-destination "$candidate"
 npm run qualify:v1 -- "$candidate/tsdm-mcp-$version.tgz"
 ```
 
-After changing TypeScript, run `npm run build` and commit the generated `src/stdio.mjs`, `src/reply-tools.mjs` and `src/send-evidence.mjs`. `npm run check:generated` compares them byte for byte with fresh output under `artifacts/build/`. The tarball contains the runnable `.mjs` files and bundled runtime dependencies. See the [strict reply migration notes](ticket-35-reply.md) for the development checks.
+After changing server TypeScript, run `npm run build` and commit the generated `.mjs` files beside their `.mts` sources under `src/`. `npm run check:generated` compares each generated runtime file byte for byte with fresh compiler output under `artifacts/build/`. The tarball contains the runnable `.mjs` files and bundled runtime dependencies. See the [strict reply migration notes](ticket-35-reply.md) for the development checks.
 
 The report is written to `artifacts/v1-qualification.json`. Keep release notes and evidence outside the package payload so recording qualification leaves the candidate archive unchanged.
 

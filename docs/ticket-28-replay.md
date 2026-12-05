@@ -11,7 +11,7 @@ A paid-thread form supplies current terms when the SDK can prepare it. If the fo
 Run on a POSIX system with Node.js 26.x, npm, Git, and OpenSSL.
 
 ```sh
-npm ci --engine-strict && node tests/e2e/replay-28.mjs
+npm ci --engine-strict && node tests/e2e/replay-28.mts
 ```
 
 The replay drives two local MCP subprocesses through public stdio against a fictional HTTPS forum. It writes `artifacts/ticket-28.json` with the candidate and SDK revisions, fixture provenance, approvals, cap and wallet state, ordered operations and counts, and caller results. The exact shortfall uses A, thread 42, opening post 401, price 10 tsb, cap 10 tsb, wallet 3 tsb, and shortfall 7 tsb. A and B initially lack access. Earlier buyer C supplies the genuine native history row without acting in the replay. The trace observes zero payments, withdrawals, transfers, bank requests, and requests as B for A’s assessment.

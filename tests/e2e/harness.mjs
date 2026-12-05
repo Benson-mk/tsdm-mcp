@@ -13,6 +13,8 @@ export async function writePrivateJson(path, data) {
   return path;
 }
 
+/** @param {{ name: string, pool: string, approvals?: string[], certificate: string, directory: string,
+ * signInDir?: string, effectDir?: string, privateAttachmentResults?: boolean }} config */
 export async function startHarness({ name, pool, approvals, certificate, directory, signInDir, effectDir, privateAttachmentResults }) {
   const approvalFile = approvals === undefined ? undefined :
     await writePrivateJson(join(directory, `${name}.json`), { accounts: approvals });
@@ -50,12 +52,18 @@ export async function startHarness({ name, pool, approvals, certificate, directo
     pid: transport.pid,
     exited: exited.promise,
     listTools: () => client.listTools({}, { timeout: 10_000 }),
+    /** @param {string} name
+     * @param {Record<string, unknown>} args
+     * @param {import('@modelcontextprotocol/sdk/shared/protocol.js').RequestOptions} [options] */
     call: (name, args, options) => client.callTool({ name, arguments: args }, undefined, { timeout: 30_000, ...options }),
     stderrBytes: () => stderrBytes,
     close: () => transport.close(),
   };
 }
 
+/** @param {Awaited<ReturnType<Client['callTool']>>} result
+ * @param {Record<string, unknown>} expected
+ * @param {boolean} isError */
 export function observeToolResult(result, expected, isError = false) {
   // Record the known safe payload only after comparing it with the caller's complete reply.
   const expectedContent = [{ type: 'text', text: JSON.stringify(expected) }];
@@ -71,9 +79,13 @@ export function observeToolResult(result, expected, isError = false) {
 export function observeCreditContention() {
   const busy = Promise.withResolvers();
   return {
-    options: { timeout: 5_000, onprogress: ({ progress, message }) => {
-      if (progress === 0 && message === 'Waiting for account credit coordination') busy.resolve(true);
-    } },
+    options: { timeout: 5_000,
+      /** @param {import('@modelcontextprotocol/sdk/types.js').Progress} update */
+      onprogress: ({ progress, message }) => {
+        if (progress === 0 && message === 'Waiting for account credit coordination') busy.resolve(true);
+      },
+    },
+    /** @param {Promise<unknown>} competing */
     before: (competing) => Promise.race([busy.promise, competing.then(() => false, () => false)]),
   };
 }

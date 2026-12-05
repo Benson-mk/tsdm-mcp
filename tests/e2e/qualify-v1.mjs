@@ -2,7 +2,7 @@ import { spawn, execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { basename, join, resolve } from 'node:path';
+import { basename, join, relative, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { failedEvidence, privacySafe, writeReplayEvidence } from './replay-evidence.mjs';
 import { replays } from './qualification-cases.mjs';
@@ -83,8 +83,11 @@ async function installCandidate(archive, directory) {
 // Bind the installed server bytes to the clean checkout after checking its generated runtime files.
 async function verifyArchiveServer(packageRoot) {
   const installed = join(packageRoot, 'src');
-  const entries = (await readdir('src')).filter((name) => name.endsWith('.mjs')).sort();
-  if (!isDeepStrictEqual(entries, (await readdir(installed)).sort())) {
+  const files = async (directory) => (await readdir(directory, { recursive: true, withFileTypes: true }))
+    .filter((entry) => !entry.isDirectory())
+    .map((entry) => relative(directory, join(entry.parentPath, entry.name))).sort();
+  const entries = (await files('src')).filter((name) => name.endsWith('.mjs'));
+  if (!isDeepStrictEqual(entries, await files(installed))) {
     throw new Error('Installed server source inventory mismatch');
   }
   for (const name of entries) {
@@ -96,6 +99,16 @@ async function verifyArchiveServer(packageRoot) {
 
 const isRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const hasFacts = (value) => isRecord(value) && Object.keys(value).length > 0;
+const inputFiles = new Set(await readdir(new URL('.', import.meta.url)));
+
+function replayInput(name) {
+  const stem = name.replace(/\.m[jt]s$/, '');
+  if (!/^[\w-]+$/.test(stem)) throw new Error('Invalid qualification input name');
+  const matches = ['.mjs', '.mts'].map((suffix) => stem + suffix).filter((file) => inputFiles.has(file));
+  if (matches.length !== 1) throw new Error('Missing or ambiguous qualification input');
+  return matches[0];
+}
+
 const fixtureFiles = {
   18: ['forum.mjs', 'harness.mjs'], 19: ['forum.mjs', 'harness.mjs', 'sign-in-forum.mjs'],
   21: ['discovery-forum.mjs'], 27: ['seller-forum.mjs'], 29: ['paid-thread-forum.mjs', 'check-in-forum.mjs'],
@@ -110,22 +123,22 @@ async function fixtureIdentity(result, revision, ticket, fixtureName, script) {
   if (result.candidate?.revision !== revision.commit || result.candidate.dirty !== revision.dirty ||
       result.sdk?.version !== pinned.version || result.sdk?.integrity !== pinned.integrity || !hasFacts(result.fixture)) return null;
   const { fixture } = result;
-  const declared = fixture.files ?? (fixtureName ? { [fixtureName]: fixture.sha256,
-    ...(fixture.sharedForumSha256 && { 'forum.mjs': fixture.sharedForumSha256 }),
-    ...(fixture.harnessSha256 && { 'harness.mjs': fixture.harnessSha256 }),
-    ...(fixture.discoverySha256 && { 'discovery-forum.mjs': fixture.discoverySha256 }),
-    ...(fixture.sellerSha256 && { 'seller-forum.mjs': fixture.sellerSha256 }),
+  const declared = fixture.files ?? (fixtureName ? { [replayInput(fixtureName)]: fixture.sha256,
+    ...(fixture.sharedForumSha256 && { [replayInput('forum')]: fixture.sharedForumSha256 }),
+    ...(fixture.harnessSha256 && { [replayInput('harness')]: fixture.harnessSha256 }),
+    ...(fixture.discoverySha256 && { [replayInput('discovery-forum')]: fixture.discoverySha256 }),
+    ...(fixture.sellerSha256 && { [replayInput('seller-forum')]: fixture.sellerSha256 }),
   } : fixture.sha256);
-  const required = [...(fixtureName ? [fixtureName] : []), ...(fixtureFiles[ticket] ?? [])];
+  const required = [...(fixtureName ? [fixtureName] : []), ...(fixtureFiles[ticket] ?? [])].map(replayInput);
   if (!hasFacts(declared) || required.some((name) => !Object.hasOwn(declared, name))) return null;
   const files = {};
   for (const [name, expected] of Object.entries(declared)) {
-    if (!/^[\w-]+\.mjs$/.test(name) || typeof expected !== 'string' || !/^[a-f0-9]{64}$/.test(expected)) return null;
+    if (!/^[\w-]+\.m[jt]s$/.test(name) || replayInput(name) !== name || typeof expected !== 'string' || !/^[a-f0-9]{64}$/.test(expected)) return null;
     const actual = await sha(`tests/e2e/${name}`);
     if (actual !== expected) return null;
     files[name] = actual;
   }
-  for (const name of ['forum.mjs', 'harness.mjs', script, ...(replayDependencies[ticket] ?? [])]) {
+  for (const name of ['forum', 'harness', script, ...(replayDependencies[ticket] ?? [])].map(replayInput)) {
     files[name] ??= await sha(`tests/e2e/${name}`);
   }
   return { files, reportedState: fixture };
@@ -274,7 +287,7 @@ function verifyCase(ticket, selector, entry, reset) {
 }
 
 async function runReplay([ticket, fixtureName, , selectors], journey) {
-  const script = ticket === 17 ? 'replay.mjs' : `replay-${ticket}.mjs`;
+  const script = replayInput(ticket === 17 ? 'replay' : `replay-${ticket}`);
   const path = `artifacts/ticket-${ticket}.json`;
   await rm(path, { force: true });
   const child = await run(process.execPath, [`tests/e2e/${script}`]);

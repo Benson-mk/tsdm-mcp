@@ -5,10 +5,17 @@
     "strict": true,
     "allowJs": true,
     "checkJs": false,
-    "types": ["node"],
+    "types": [
+      "node"
+    ],
     "rootDir": ".",
     "outDir": "artifacts/build",
-    "noEmitOnError": true
+    "noEmitOnError": true,
+    "rewriteRelativeImportExtensions": true
   },
-  "include": ["src/**/*.mts"]
+  "include": [
+    "src/**/*.mts",
+    "tests/e2e/**/*.mts",
+    "scripts/**/*.mts"
+  ]
 }

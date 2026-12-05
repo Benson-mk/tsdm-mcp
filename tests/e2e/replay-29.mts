@@ -4,65 +4,85 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { startForum } from './forum.mjs';
+import { startForum, type ForumRequest } from './forum.mjs';
 import { observeCreditContention, observeToolResult, startHarness, writePrivateJson } from './harness.mjs';
-import { createPaidThreadFixture, targets } from './paid-thread-forum.mjs';
+import { createPaidThreadFixture, targets, type TargetId, isBuyer, type Buyer, type PaymentOutcome } from './paid-thread-forum.mts';
 import { createCheckInFixture } from './check-in-forum.mjs';
+import sdk from '../../node_modules/tsdm-sdk/package.json' with { type: 'json' };
+import lock from '../../package-lock.json' with { type: 'json' };
 
-const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
-const hash = async (file) => createHash('sha256').update(await readFile(new URL(file, import.meta.url))).digest('hex');
-const sdk = JSON.parse(await readFile('node_modules/tsdm-sdk/package.json', 'utf8'));
-const lock = JSON.parse(await readFile('package-lock.json', 'utf8'));
+type Facts = Record<string, unknown>;
+type Harness = Awaited<ReturnType<typeof startHarness>>;
+type Forum = Awaited<ReturnType<typeof startForum>>;
+type Verdict = 'pass' | 'fail';
+
+
+type Fixture = ReturnType<typeof createPaidThreadFixture>;
+type HarnessName = 'H1' | 'H2' | 'restart';
+type Attendance = { actor: Buyer; dayStart: number };
+type ObservedState = ReturnType<Fixture['snapshot']> & { attendance: Attendance[] };
+type Observation = { orderedRequests: ForumRequest[] | null; counts: ReturnType<typeof counts> | null; state: ObservedState; caller: Facts | null };
+type Scenario = { walletA?: number; requests: ForumRequest[]; caller: Facts; changes?: Partial<ObservedState>; faultPoint?: string | null };
+type ReplayCase = { id: string; input: Record<string, Facts>; faultPoint: string | null; reset: ObservedState & { pendingEffects: number };
+  expected: Observation; observed: Observation; failures: string[]; verdict: Verdict };
+
+const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8' }).trim();
+const hash = async (file: string) => createHash('sha256').update(await readFile(new URL(file, import.meta.url))).digest('hex');
 const approvals = { H1: ['A', 'B'], H2: ['A'], restart: ['A', 'B'] };
 const savedCaps = { A: 10, B: 10 };
+const cases: ReplayCase[] = [];
 const report = { ticket: 29, candidate: { revision: git('rev-parse', 'HEAD'), dirty: Boolean(git('status', '--porcelain')) },
   sdk: { version: sdk.version, integrity: lock.packages['node_modules/tsdm-sdk'].integrity },
-  fixture: { files: Object.fromEntries(await Promise.all(['paid-thread-forum.mjs', 'check-in-forum.mjs', 'forum.mjs', 'harness.mjs']
-    .map(async (file) => [file, await hash(file)]))), reset: { accounts: { A: '101', B: '202' }, approvals, savedCaps, targets } }, cases: [] };
+  fixture: { files: Object.fromEntries(await Promise.all(['paid-thread-forum.mts', 'check-in-forum.mjs', 'forum.mjs', 'harness.mjs']
+    .map(async (file: string) => [file, await hash(file)]))), reset: { accounts: { A: '101', B: '202' }, approvals, savedCaps, targets } }, cases };
 const buy = 'buy_paid_thread';
 const read = 'assess_paid_thread_purchase';
-const req = (operation, actor, facts = {}) => ({ operation, method: ['login-submit', 'payment', 'check-in-submit'].includes(operation) ? 'POST' : 'GET', actor, ...facts });
-const status = (actor) => req('status', actor, { identity: actor });
-const signIn = (actor) => [status('guest'), req('login-form', 'guest'), req('login-submit', actor), status(actor)];
-const opening = (actor, threadId, access = false) => req('paid-thread', actor, { threadId, postId: targets[threadId].postId, price: targets[threadId].price, access });
-const offer = (actor, threadId, { price = targets[threadId].price, refused = false } = {}) => req('paid-thread-offer', actor,
+const req = (operation: string, actor: string, facts: Facts = {}): ForumRequest => ({ operation, method: ['login-submit', 'payment', 'check-in-submit'].includes(operation) ? 'POST' : 'GET', actor, ...facts });
+const status = (actor: string) => req('status', actor, { identity: actor });
+const signIn = (actor: Buyer) => [status('guest'), req('login-form', 'guest'), req('login-submit', actor), status(actor)];
+const opening = (actor: Buyer, threadId: TargetId, access = false) => req('paid-thread', actor, { threadId, postId: targets[threadId].postId, price: targets[threadId].price, access });
+const offer = (actor: Buyer, threadId: TargetId, { price = targets[threadId].price, refused = false } = {}) => req('paid-thread-offer', actor,
   { threadId, postId: targets[threadId].postId, price, refused });
-const payment = (actor, threadId, outcome = 'acknowledged') => req('payment', actor, { threadId, postId: targets[threadId].postId, outcome, offerNumber: 2, formSessionMatched: true });
-const prep = (actor, threadId, wallet, login = signIn(actor)) => [
+const payment = (actor: Buyer, threadId: TargetId, outcome: PaymentOutcome = 'acknowledged') => req('payment', actor, { threadId, postId: targets[threadId].postId, outcome, offerNumber: 2, formSessionMatched: true });
+const prep = (actor: Buyer, threadId: TargetId, wallet: number, login = signIn(actor)) => [
   ...login, opening(actor, threadId), opening(actor, threadId), offer(actor, threadId), status(actor), req('wallet', actor, { tsb: wallet }), opening(actor, threadId),
 ];
-const counts = (requests) => {
-  const count = (operation) => requests.filter((request) => request.operation === operation).length;
+const counts = (requests: ForumRequest[]) => {
+  const count = (operation: string) => requests.filter((request) => request.operation === operation).length;
   return { total: requests.length, payments: count('payment'), withdrawals: count('withdraw'), transfers: count('transfer'),
     bank: count('bank'), checkIns: count('check-in-submit'), asB: requests.filter(({ actor }) => actor === 'B').length,
     unexpected: count('unexpected') + count('fixture-error') };
 };
-const data = (status, account, threadId, details) => ({ status, account, uid: account === 'A' ? '101' : '202', threadId,
+const data = (status: string, account: Buyer, threadId: TargetId, details?: Facts) => ({ status, account, uid: account === 'A' ? '101' : '202', threadId,
   postId: targets[threadId].postId, ...details });
-const evidence = (paymentAcknowledgement, verifiedAccess) => ({ paymentAcknowledgement, verifiedAccess, actualDebitTsb: null });
-const terms = (price, spendableTsb, source = 'one_time') => ({ quote: { price, credit: 'tsb' }, effectiveCap: { amount: price, source }, spendableTsb });
-const result = (data, isError = false) => ({ outcome: 'tool-result', isError, data });
-const entitlement = (actor, threadId, debitTsb) => ({ actor, threadId, postId: targets[threadId].postId, debitTsb });
-const call = async (harness, tool, input, expected, isError = false, options) =>
+const evidence = (paymentAcknowledgement: 'confirmed' | 'unknown' | 'not_submitted', verifiedAccess: boolean | null) => ({ paymentAcknowledgement, verifiedAccess, actualDebitTsb: null });
+const terms = (price: number, spendableTsb: number, source: 'one_time' | 'saved_default' = 'one_time') => ({ quote: { price, credit: 'tsb' }, effectiveCap: { amount: price, source }, spendableTsb });
+const result = (data: Facts, isError = false) => ({ outcome: 'tool-result', isError, data });
+const entitlement = (actor: Buyer, threadId: TargetId, debitTsb: number) => ({ actor, threadId, postId: targets[threadId].postId, debitTsb });
+const call = async (harness: Harness, tool: string, input: Facts, expected: Facts, isError = false, options?: Parameters<Harness['call']>[2]) =>
   observeToolResult(await harness.call(tool, input, options), expected, isError);
 
-async function scenario(id, input, { walletA = 3, requests, caller, changes = {}, faultPoint = null }, run) {
+async function scenario(
+  id: string, input: Record<string, Facts>, { walletA = 3, requests, caller, changes = {}, faultPoint = null }: Scenario,
+  run: (context: { launch: (name: HarnessName) => Promise<Harness>; fixture: Fixture; forum: Forum }) => Promise<Facts>,
+) {
   const directory = await mkdtemp(join(tmpdir(), 'tsdm-mcp-paid-thread-'));
   const fixture = createPaidThreadFixture();
   const checkIn = createCheckInFixture();
   fixture.setWallet('A', walletA);
   const reset = { ...fixture.snapshot(), attendance: [], pendingEffects: 0 };
   const expected = { orderedRequests: requests, counts: counts(requests), state: { ...fixture.snapshot(), attendance: [], ...changes }, caller };
-  const harnesses = new Map();
-  const failures = [];
-  let forum;
-  let observedCaller;
+  const harnesses = new Map<HarnessName, Harness>();
+  const failures: string[] = [];
+  let forum: Forum | undefined;
+  let observedCaller: Facts | undefined;
   try {
     forum = await startForum(directory, { beforeRoute: fixture.handleRoute, handleRoute: checkIn.handleRoute });
-    const accounts = Object.fromEntries(Object.entries(forum.accounts).map(([actor, account]) => [actor, { ...account, defaultPurchaseCap: savedCaps[actor] }]));
+    const accounts = Object.fromEntries(Object.entries(forum.accounts).map(([actor, account]) => [actor, { ...account, defaultPurchaseCap: isBuyer(actor) ? savedCaps[actor] : undefined }]));
     const pool = await writePrivateJson(join(directory, 'accounts.json'), { origin: forum.origin, accounts });
-    const launch = async (name) => {
-      const harness = await startHarness({ name, directory, pool, approvals: approvals[name], certificate: forum.certificate, effectDir: join(directory, 'effects') });
+    const certificate = forum.certificate;
+    const launch = async (name: HarnessName) => {
+      const harness = await startHarness({ name, directory, pool, approvals: approvals[name], certificate, effectDir: join(directory, 'effects') });
       harnesses.set(name, harness);
       return harness;
     };
@@ -105,7 +125,7 @@ const atCapA = [...prep('A', '44', 30), offer('A', '44')];
 const afterPurchaseA = { walletTsb: { A: 18, B: 91 }, payments: [entitlement('A', '44', 12)] };
 const capAElsewhere = { account: 'A', threadId: '45' };
 const above = data('above_cap', 'A', '45', { quote: { price: 13, credit: 'tsb' }, effectiveCap: { amount: 10, source: 'saved_default' }, ...evidence('not_submitted', null) });
-const checkpoint = (gate, call) => Promise.race([gate.arrived.then(() => true), call.then(() => false)]);
+const checkpoint = (gate: { arrived: Promise<void> }, call: Promise<unknown>) => Promise.race([gate.arrived.then(() => true), call.then(() => false)]);
 await scenario('queued-A-rechecks-access-and-H2-keeps-default-on-different-target', {
   H1: twelve, H2Queued: { account: 'A', threadId: '44' }, H2Other: capAElsewhere,
 }, {
@@ -151,10 +171,10 @@ await scenario('A-shortfall-then-explicit-B-buys-same-opening', { H1Shortfall: s
 });
 
 const dayStart = 1796342400;
-const attendance = (actor, checked) => req('attendance', actor, { dayStart, checked, open: true });
-const checkIn = (actor) => [...signIn(actor), attendance(actor, false),
+const attendance = (actor: Buyer, checked: boolean) => req('attendance', actor, { dayStart, checked, open: true });
+const checkIn = (actor: Buyer) => [...signIn(actor), attendance(actor, false),
   req('check-in-submit', actor, { dayStart, outcome: 'acknowledged', choiceMatches: true }), attendance(actor, true)];
-const checked = (account, uid) => ({ status: 'checked-in', account, uid, attendance: { checkedToday: true, canCheckIn: false, dayStart } });
+const checked = (account: Buyer, uid: string) => ({ status: 'checked-in', account, uid, attendance: { checkedToday: true, canCheckIn: false, dayStart } });
 const checkedA = checked('A', '101');
 const checkedB = checked('B', '202');
 await scenario('A-purchase-serializes-A-claim-while-B-progresses', { H1Purchase: twelve, H2Claim: { account: 'A' }, H1Independent: { account: 'B' } }, {
@@ -231,8 +251,8 @@ await scenario('existing-opening-access-does-not-clear-a-different-pending-payme
     H2Retry: await call(second, buy, twelve, stillPending, true) };
 });
 
-report.verdict = report.cases.length === 9 && report.cases.every(({ verdict }) => verdict === 'pass') ? 'pass' : 'fail';
+const verdict = report.cases.length === 9 && report.cases.every(({ verdict }) => verdict === 'pass') ? 'pass' : 'fail';
 await mkdir('artifacts', { recursive: true });
-await writeFile('artifacts/ticket-29.json', `${JSON.stringify(report, null, 2)}\n`);
-console.log(`Ticket #29 replay ${report.verdict}. Evidence written to artifacts/ticket-29.json.`);
-process.exitCode = report.verdict === 'pass' ? 0 : 1;
+await writeFile('artifacts/ticket-29.json', `${JSON.stringify({ ...report, verdict }, null, 2)}\n`);
+console.log(`Ticket #29 replay ${verdict}. Evidence written to artifacts/ticket-29.json.`);
+process.exitCode = verdict === 'pass' ? 0 : 1;

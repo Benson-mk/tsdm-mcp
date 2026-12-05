@@ -10,7 +10,7 @@
     "tsdm-mcp": "src/stdio.mjs"
   },
   "files": [
-    "src/*.mjs",
+    "src/**/*.mjs",
     "docs/ticket-18-replay.md",
     "docs/ticket-19-replay.md",
     "docs/ticket-31-replay.md",
@@ -30,8 +30,8 @@
     "test:e2e": "node tests/e2e/replay.mjs",
     "qualify:v1": "node tests/e2e/qualify-v1.mjs",
     "check": "tsc --noEmit",
-    "build": "tsc && cp artifacts/build/src/stdio.mjs artifacts/build/src/reply-tools.mjs artifacts/build/src/send-evidence.mjs src/",
-    "check:generated": "tsc && cmp src/stdio.mjs artifacts/build/src/stdio.mjs && cmp src/reply-tools.mjs artifacts/build/src/reply-tools.mjs && cmp src/send-evidence.mjs artifacts/build/src/send-evidence.mjs"
+    "build": "tsc && node scripts/runtime-files.mts build",
+    "check:generated": "tsc && node scripts/runtime-files.mts check"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",

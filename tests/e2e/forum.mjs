@@ -12,6 +12,15 @@ export const balances = Object.freeze({
 const ajax = (body) => `<?xml version="1.0"?><root><![CDATA[${body}]]></root>`;
 const token = () => randomBytes(16).toString('hex');
 
+/** @typedef {{ operation: string, method: 'GET' | 'POST' | 'other', actor: string, [fact: string]: unknown }} ForumRequest */
+/** @typedef {{ request: import('node:http').IncomingMessage, response: import('node:http').ServerResponse,
+ * url: URL, actor: string, session: string | null, uid: string,
+ * record: (operation: string, facts?: Record<string, unknown>) => void,
+ * answer: (body: string | Record<string, unknown>, status?: number) => void }} ForumRoute */
+/** @param {string} directory
+ * @param {{ handleRoute?: (route: ForumRoute) => boolean | Promise<boolean>, statusFields?: Record<string, unknown>,
+ * traceSessions?: boolean, beforeRoute?: (route: ForumRoute & {issueSession: (name: string) => string, expireSession: () => boolean}) => boolean | Promise<boolean>,
+ * afterLogin?: (route: ForumRoute & {alias: string, submitted: (label: string) => void, issueSession: (name: string) => string}) => boolean | Promise<boolean> }} options */
 export async function startForum(directory, { handleRoute, statusFields, traceSessions = false,
   beforeRoute, afterLogin } = {}) {
   const certificate = join(directory, 'fixture.crt');
@@ -38,6 +47,7 @@ subjectAltName = IP:127.0.0.1
   const sessions = new Map();
   const wallet = new Map(Object.entries(balances).map(([actor, values]) => [actor, values.spendableTsb]));
   const forms = new Map();
+  /** @type {ForumRequest[]} */
   const requests = [];
   let identityFault = null;
   let issuedSessions = 0;
