@@ -84,17 +84,18 @@ export const replays = [
     'one-send-returns-matching-acknowledgement', 'lost-response-leaves-send-unknown', 'restart-with-no-automatic-replay',
     'current-conversation-is-separate-from-send-receipt', 'B-conversation-remains-unread', privacyProbe,
   ]],
-  [26, 'check-in-forum.mjs', 'Daily check-in and crash recovery', [
+  [26, 'check-in-forum.mts', 'Daily check-in and crash recovery', [
     'two-harnesses-serialize-A-and-allow-B-to-finish', 'lost-acknowledgement-with-current-attendance',
     'MCP-dies-while-forum-still-processing', 'restart-with-zero-automatic-credit-requests',
     'pending-remote-effect-blocks-competing-A-submission', 'restart-can-inspect-before-forum-settles',
     'reconcile-under-original-account-without-resending', 'subsequent-deliberate-check-finds-prior-attendance',
-    'closed-window-stops-before-submission', 'lost-receipt-without-attendance-remains-unknown',
+    'legacy-attendance-marker-reconciles-without-submitting', 'closed-window-stops-before-submission',
+    'malformed-attendance-marker-blocks-dispatch', 'lost-receipt-without-attendance-remains-unknown',
   ]],
-  [27, 'packets-forum.mjs', 'Daily, thread and supplied award packets', [
+  [27, 'packets-forum.mts', 'Daily, thread and supplied award packets', [
     'daily-claim-then-queued-harness-sees-no-offer', 'reply-gated-packet-does-not-post',
     'lost-thread-claim-response-observes-original-shares', 'restart-does-not-claim-again',
-    'fresh-thread-inspection-observes-prior-claim', 'B-has-its-own-unclaimed-state', 'award-page-arrival-is-not-a-credit-award',
+    'fresh-thread-inspection-observes-prior-claim', 'deliberate-thread-retry-after-restart-does-not-submit', 'B-has-its-own-unclaimed-state', 'award-page-arrival-is-not-a-credit-award',
     'existing-attachment-access-is-verified-during-pending-award', 'pending-award-still-blocks-a-locked-attachment-purchase',
     'pending-award-is-distinct-from-the-requested-claim', 'same-thread-different-award-link-does-not-reconcile',
     'unknown-award-does-not-dispatch-again',

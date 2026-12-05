@@ -11,7 +11,7 @@ Claims use the same account-wide coordinator as check-in. An unresolved effect c
 Run from a clean checkout with Node.js 26.x on POSIX, npm, Git, and OpenSSL.
 
 ```sh
-npm ci --engine-strict && node tests/e2e/replay-27.mjs
+npm ci --engine-strict && node tests/e2e/replay-27.mts
 ```
 
-The replay drives independently launched harnesses against the fictional forum over the public stdio interface. It records the competing daily claims, reply gate, lost thread acknowledgement, current share after restart, independent B state, and unknown award arrival. `artifacts/ticket-27.json` contains ordered forum requests and zero counts for implicit replies and check-ins. It carries neither the award URL nor a packet password.
+The replay drives independently launched harnesses against the fictional forum over the public stdio interface. It records the competing daily claims, reply gate, lost thread acknowledgement, current share and an explicit retry with zero submissions after restart, independent B state, and unknown award arrival. `artifacts/ticket-27.json` contains ordered forum requests and zero counts for implicit replies and check-ins, and the hashes of the replay and its fixtures. It carries neither the award URL nor a packet password.

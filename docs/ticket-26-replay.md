@@ -10,12 +10,14 @@ The default credit-effect state directory is `$HOME/.tsdm-mcp/effects`. Start ev
 
 The coordinator holds the account lock from verification through readback. It commits minimal effect metadata before a possible submission. Process exit releases the local lock. A pending record still blocks another credit effect for that account until a supported observation establishes a safe resolution. Reconciliation returns that observation to the caller without starting another effect in the same call. For check-in, the observation must establish attendance for the recorded forum day.
 
+Existing pending records use the same SQLite slot and payload fields. A record whose payload cannot be read leaves the account paused with `coordination_unavailable`.
+
 ## Replay
 
 Run from a clean checkout with Node.js 26.x on POSIX, npm, Git, and OpenSSL.
 
 ```sh
-npm ci --engine-strict && node tests/e2e/replay-26.mjs
+npm ci --engine-strict && node tests/e2e/replay-26.mts
 ```
 
-The replay launches two independent MCPs against a fictional HTTPS forum and controls when the server finishes handling a check-in. It kills the original MCP while the forum is still processing the POST, restarts it, observes no automatic credit requests, and verifies that a competing harness waits for affirmative attendance evidence before the pending record clears. Account B also makes independent progress while A is held. `artifacts/ticket-26.json` records fixture state, ordered requests and counts, and caller observations.
+The replay launches two independent MCPs against a fictional HTTPS forum and controls when the server finishes handling a check-in. It kills the original MCP while the forum is still processing the POST, restarts it, observes no automatic credit requests, and verifies that a competing harness waits for affirmative attendance evidence before the pending record clears. Account B also makes independent progress while A is held. `artifacts/ticket-26.json` records fixture state, ordered requests and counts, caller observations, and the hashes of the replay and its fixtures. It also checks that a valid legacy attendance marker reconciles and a malformed marker blocks submission.

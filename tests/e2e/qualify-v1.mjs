@@ -111,7 +111,9 @@ function replayInput(name) {
 
 const fixtureFiles = {
   18: ['forum.mts', 'harness.mts'], 19: ['forum.mts', 'harness.mts', 'sign-in-forum.mts'],
-  20: ['replay-20.mts'], 21: ['replay-21.mts', 'discovery-forum.mts'], 27: ['seller-forum.mts'], 29: ['paid-thread-forum.mjs', 'check-in-forum.mjs'],
+  20: ['replay-20.mts'], 21: ['replay-21.mts', 'discovery-forum.mts'],
+  26: ['replay-26', 'forum', 'harness'], 27: ['replay-27', 'forum', 'harness', 'seller-forum'],
+  29: ['paid-thread-forum', 'check-in-forum'],
   30: ['replay-30.mts'], 32: ['forum.mts', 'harness.mts', 'seller-forum.mts', 'replay-32.mjs'],
 };
 const replayDependencies = {
@@ -179,6 +181,17 @@ function criticalEvidence(ticket, id, observed, input, reset) {
   if (ticket === 26 && id.startsWith('two-harnesses')) {
     return harnessResult?.contentionObservedBeforeRelease === true && harnessResult.bFinishedBeforeAReleased === true &&
       isDeepStrictEqual(operations(trace, 'check-in-submit').map(({ actor, outcome }) => [actor, outcome]), [['A', 'held'], ['B', 'acknowledged']]);
+  }
+  if (ticket === 26 && id === 'MCP-dies-while-forum-still-processing') {
+    return counts.checkIns === 1 && operations(trace, 'check-in-submit')[0]?.actor === 'A' &&
+      harnessResult?.status === 'unknown' && harnessResult.receiptReceived === false;
+  }
+  if (ticket === 26 && ['restart-with-zero-automatic-credit-requests', 'pending-remote-effect-blocks-competing-A-submission',
+    'legacy-attendance-marker-reconciles-without-submitting', 'malformed-attendance-marker-blocks-dispatch'].includes(id)) {
+    return counts.checkIns === 0 && counts.packetSubmissions === 0;
+  }
+  if (ticket === 27 && ['restart-does-not-claim-again', 'deliberate-thread-retry-after-restart-does-not-submit'].includes(id)) {
+    return counts.claims === 0 && counts.checkIns === 0 && counts.publicReplies === 0;
   }
   if (ticket === 27 && id.startsWith('daily-claim-then-queued')) {
     return harnessResult?.contentionObservedBeforeRelease === true && counts.claims === 1 &&

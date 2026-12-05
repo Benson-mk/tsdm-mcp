@@ -1,23 +1,25 @@
+import type { ForumRoute } from './forum.mts';
+
 export const awardPath = '/plugin.php?id=tsdmbet:awardPacket&action=getaward&tid=70&awardid=11';
 export const packetTargets = { 71: { id: '701', gated: false }, 72: { id: '702', gated: true } };
 const dailyDay = '20261204';
 const token = 'deadbeef';
 
 export function createPacketFixture() {
-  const daily = new Set();
-  const claimed = new Set();
-  let gate;
-  let dropThread;
+  const daily = new Set<string>();
+  const claimed = new Set<string>();
+  let gate: { arrived: () => void; wait: Promise<void> } | undefined;
+  let dropThread = false;
   return {
     snapshot: () => ({ daily: [...daily], thread: [...claimed], awards: [] }),
     holdDaily() {
-      const arrived = Promise.withResolvers();
-      const release = Promise.withResolvers();
+      const arrived = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
       gate = { arrived: arrived.resolve, wait: release.promise };
       return { arrived: arrived.promise, release: release.resolve };
     },
     dropNextThreadResponse() { dropThread = true; },
-    async handleRoute({ request, response, url, actor, uid, record, answer }) {
+    async handleRoute({ request, response, url, actor, uid, record, answer }: ForumRoute) {
       if (actor === 'guest') return false;
       const query = url.searchParams;
       const tid = query.get('tid');
@@ -30,7 +32,7 @@ export function createPacketFixture() {
           red_packet: offer ? { entry: 2, dateflag: dailyDay, from: 'Fictional sender', unit: '天使币' } : null });
         return true;
       }
-      const packet = Object.hasOwn(packetTargets, tid ?? '') && packetTargets[tid];
+      const packet = (tid === '71' || tid === '72') && packetTargets[tid];
       const key = `${actor}/${tid}`;
       const mine = claimed.has(key);
       if (request.method === 'GET' && url.pathname === '/forum.php' && query.get('mod') === 'viewthread' && packet) {
@@ -58,7 +60,7 @@ export function createPacketFixture() {
           return true;
         }
       }
-      if (request.method !== 'POST' || !['hongbao:daily', 'hongbao:grab'].includes(plugin)) return false;
+      if (request.method !== 'POST' || (plugin !== 'hongbao:daily' && plugin !== 'hongbao:grab')) return false;
       const body = new URLSearchParams((await Array.fromAsync(request)).join(''));
       if (body.get('formhash') !== token) return false;
       if (plugin === 'hongbao:daily') {
