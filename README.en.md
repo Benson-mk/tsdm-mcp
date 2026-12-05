@@ -75,7 +75,12 @@ Purchases check the current quote, spendable 天使币 (`tsb`), and the authoriz
 
 ## Install and configure
 
-Use Node.js 26.x on a POSIX system. Run `npm ci --engine-strict` from the source checkout.
+Use Node.js 26.x on a POSIX system.
+
+- **Run from source.** Run `npm ci --engine-strict --ignore-scripts` from the source checkout.
+- **Install a published version.** Run `npm init -y` in a dedicated local directory, then run the `npm install` command from its [GitHub Release](https://github.com/Benson-mk/tsdm-mcp/releases). The release tarball includes the locked dependencies and installs `node_modules/.bin/tsdm-mcp`.
+
+See [CI and releases](docs/releases.md) to build and qualify a local archive.
 
 1. Create these two JSON files in a private directory outside the checkout. Run `chmod 600 accounts.json approvals.json` and fill in the account details in a local editor.
 
@@ -103,7 +108,7 @@ Use Node.js 26.x on a POSIX system. Run `npm ci --engine-strict` from the source
    { "accounts": ["A"] }
    ```
 
-2. Add a stdio MCP server in your client. Set the command to the absolute path to the Node executable and pass the absolute path to this checkout’s `src/stdio.mjs` as its argument. Set these environment variables for the server process.
+2. Add a stdio MCP server in your client. To run from source, set the command to the absolute path to the Node executable and pass the absolute path to this checkout’s `src/stdio.mjs` as its argument. For a release tarball, set the command to the absolute path to `node_modules/.bin/tsdm-mcp` and make Node.js 26 available on the client’s `PATH`. Set these environment variables for the server process.
 
    | Variable | Value |
    | --- | --- |

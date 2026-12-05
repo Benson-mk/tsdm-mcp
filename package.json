@@ -6,6 +6,20 @@
   "engines": {
     "node": "26.x"
   },
+  "bin": {
+    "tsdm-mcp": "src/stdio.mjs"
+  },
+  "files": [
+    "src/",
+    "docs/ticket-18-replay.md",
+    "docs/ticket-19-replay.md",
+    "docs/ticket-31-replay.md",
+    "docs/releases.md",
+    "docs/releases/notes/template.md",
+    "docs/v1-evidence-report.md",
+    "docs/v1-qualification.md"
+  ],
+  "bundleDependencies": true,
   "scripts": {
     "start": "node src/stdio.mjs",
     "test:e2e": "node tests/e2e/replay.mjs",

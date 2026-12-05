@@ -1,0 +1,122 @@
+name: MCP CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_call:
+    outputs:
+      artifact_id:
+        value: ${{ jobs.verify.outputs.artifact_id }}
+      notes_sha256:
+        value: ${{ jobs.verify.outputs.notes_sha256 }}
+      sha256:
+        value: ${{ jobs.verify.outputs.sha256 }}
+      report_sha256:
+        value: ${{ jobs.verify.outputs.report_sha256 }}
+      source_commit:
+        value: ${{ jobs.verify.outputs.source_commit }}
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  verify:
+    name: Package and qualify the installed MCP
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      notes_sha256: ${{ steps.notes.outputs.notes_sha256 }}
+      sha256: ${{ steps.prepare.outputs.sha256 }}
+      report_sha256: ${{ steps.prepare.outputs.report_sha256 }}
+      source_commit: ${{ steps.prepare.outputs.source_commit }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          fetch-depth: ${{ (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && '0' || '1' }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version-file: package.json
+          cache: npm
+      - name: Rehearse release notes
+        run: node tests/release-notes.mjs
+      - name: Package and exercise a clean installation
+        shell: bash
+        run: |
+          version=$(jq -er '.version' package.json)
+          tag="v$version"
+          [[ "$tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] ||
+            { echo "::error::The MCP version must have the form MAJOR.MINOR.PATCH."; exit 1; }
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/tags/* ]]; then
+            [[ "$GITHUB_REF" == "refs/tags/$tag" ]] ||
+              { echo "::error::The release tag must match $tag."; exit 1; }
+            git merge-base --is-ancestor HEAD refs/remotes/origin/main ||
+              { echo "::error::The release commit must be on main."; exit 1; }
+          fi
+          candidate="$RUNNER_TEMP/mcp"
+          archive="tsdm-mcp-$version.tgz"
+          npm ci --engine-strict --ignore-scripts --no-audit --no-fund
+          mkdir -p "$candidate"
+          npm pack --ignore-scripts --pack-destination "$candidate"
+          npm run qualify:v1 -- "$candidate/$archive"
+      - name: Prepare the MCP artifact
+        id: prepare
+        shell: bash
+        run: |
+          candidate="$RUNNER_TEMP/mcp"
+          mv artifacts/v1-qualification.json "$candidate/"
+          report="$candidate/v1-qualification.json"
+          version=$(jq -er '.version' package.json)
+          tag="v$version"
+          archive="tsdm-mcp-$version.tgz"
+          source_commit=$(git rev-parse HEAD)
+          checksum=$(sha256sum -- "$candidate/$archive")
+          digest=${checksum%% *}
+          checksum=$(sha256sum -- "$report")
+          report_digest=${checksum%% *}
+          jq -e --arg commit "$source_commit" --arg archive "$archive" --arg sha256 "$digest" '
+            .verdict == "qualified" and .candidate.commit == $commit and .candidate.dirty == false and
+            .candidate.archive == {filename:$archive, $sha256}
+          ' "$report" > /dev/null
+          jq -n --arg version "$version" --arg tag "$tag" --arg commit "$source_commit" \
+            --arg filename "$archive" --arg sha256 "$digest" --arg reportSHA256 "$report_digest" \
+            --arg url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$tag/$archive" \
+            --arg node "$(node --version)" --arg npm "$(npm --version)" \
+            '{name:"tsdm-mcp", $version, $tag, sourceCommit:$commit, $filename, $sha256, assetUrl:$url,
+              qualification:{filename:"v1-qualification.json", sha256:$reportSHA256}, toolchain:{$node, $npm}}' \
+            > "$candidate/release.json"
+          printf 'source_commit=%s\nsha256=%s\nreport_sha256=%s\n' \
+            "$source_commit" "$digest" "$report_digest" >> "$GITHUB_OUTPUT"
+          printf '### MCP candidate %s\n\n- Commit: `%s`\n- Archive: `%s`\n- SHA-256: `%s`\n' \
+            "$tag" "$source_commit" "$archive" "$digest" >> "$GITHUB_STEP_SUMMARY"
+      - name: Render release notes
+        if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
+        id: notes
+        shell: bash
+        run: |
+          candidate="$RUNNER_TEMP/mcp"
+          notes="$candidate/RELEASE_NOTES.md"
+          args=()
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            args+=(--preview)
+          fi
+          node scripts/prepare-release-notes.mjs "$candidate/release.json" "${args[@]}" > "$notes"
+          checksum=$(sha256sum -- "$notes")
+          printf 'notes_sha256=%s\n' "${checksum%% *}" >> "$GITHUB_OUTPUT"
+          {
+            if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+              printf '\nPreview only. Download links require a published release.\n'
+            fi
+            printf '\n---\n\n'
+            cat "$notes"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        id: upload
+        with:
+          name: mcp-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/mcp/
+          if-no-files-found: error
+          retention-days: 30

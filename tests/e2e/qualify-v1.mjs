@@ -1,11 +1,16 @@
 import { spawn, execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { basename, join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { failedEvidence, privacySafe, writeReplayEvidence } from './replay-evidence.mjs';
 import { replays } from './qualification-cases.mjs';
 
 const output = 'artifacts/v1-qualification.json';
+const [archiveArg, ...extraArgs] = process.argv.slice(2);
+if (extraArgs.length) throw new Error('Usage: npm run qualify:v1 -- [archive.tgz]');
+
 const pinned = {
   version: '0.1.2',
   integrity: 'sha512-NAxcFjhOwo83q1jWG06BUrlw0noAjqDmiCfWztxZki/VVYRxesWQkeg3b492bBXdteUpOXT298AjDIXSRStAbg==',
@@ -28,9 +33,9 @@ async function save() {
 }
 
 // Keep diagnostics inside the supervising process, including syntax and assertion failures.
-function run(command, args, timeout = 90_000) {
+function run(command, args, { cwd, timeout = 90_000 } = {}) {
   return new Promise((resolve) => {
-    const child = spawn(command, args, { env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(command, args, { cwd, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
     let stdout = '';
     let quiet = true;
     let overflow = false;
@@ -49,6 +54,29 @@ function run(command, args, timeout = 90_000) {
       resolve({ code, stdout, quiet: quiet && !overflow });
     });
   });
+}
+
+const installFlags = ['--engine-strict', '--ignore-scripts', '--no-audit', '--no-fund', '--logs-max=0'];
+
+async function installCandidate(archive, directory) {
+  const packageMetadata = await json('package.json');
+  const filename = `tsdm-mcp-${packageMetadata.version}.tgz`;
+  if (basename(archive) !== filename) throw new Error('Unexpected candidate filename');
+  report.candidate.archive = { filename, sha256: await sha(archive) };
+  await writeFile(join(directory, 'package.json'), '{"private":true}\n');
+  const install = await run('npm', ['install', '--offline', ...installFlags, '--save-exact', archive],
+    { cwd: directory, timeout: 180_000 });
+  if (install.code !== 0) throw new Error('Clean archive installation failed');
+  const modules = join(directory, 'node_modules');
+  const root = join(modules, 'tsdm-mcp');
+  const metadata = await json(join(root, 'package.json'));
+  const launcher = join(modules, '.bin', 'tsdm-mcp');
+  if (metadata.name !== packageMetadata.name || metadata.version !== packageMetadata.version ||
+      metadata.bin?.['tsdm-mcp'] !== 'src/stdio.mjs' || !(await stat(launcher)).isFile()) {
+    throw new Error('Installed launcher or package identity mismatch');
+  }
+  env.TSDM_QUALIFICATION_LAUNCHER = launcher;
+  return join(root, 'node_modules', 'tsdm-sdk');
 }
 
 const isRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -294,21 +322,34 @@ async function runReplay([ticket, fixtureName, , selectors], journey) {
 }
 
 await save();
+let directory;
 try {
   report.candidate = { commit: git('rev-parse', 'HEAD'), tree: git('rev-parse', 'HEAD^{tree}'), dirty: Boolean(git('status', '--porcelain')) };
   if (report.candidate.dirty) report.failures.push('dirty_checkout');
-  const installed = await run('npm', ['ci', '--engine-strict', '--ignore-scripts', '--no-audit', '--no-fund', '--logs-max=0'], 180_000);
+  const installed = await run('npm', ['ci', ...installFlags], { timeout: 180_000 });
   if (installed.code !== 0) {
     report.failures.push('dependency_install_failed');
   } else {
     const lock = await json('package-lock.json');
-    report.sdk = { version: (await json('node_modules/tsdm-sdk/package.json')).version,
-      integrity: lock.packages['node_modules/tsdm-sdk'].integrity, bundleSha256: await sha('node_modules/tsdm-sdk/index.js') };
-    if (!isDeepStrictEqual(report.sdk, pinned)) report.failures.push('installed_sdk_identity_mismatch');
-    else for (const [index, replay] of replays.entries()) {
-      const journey = report.journeys[index];
-      try { await runReplay(replay, journey); } catch { journey.failure = 'evidence_unverifiable'; }
-      await save();
+    let sdkRoot = 'node_modules/tsdm-sdk';
+    const archive = archiveArg && resolve(archiveArg);
+    if (archive) {
+      directory = await mkdtemp(join(tmpdir(), 'tsdm-mcp-install-'));
+      try { sdkRoot = await installCandidate(archive, directory); }
+      catch { report.failures.push('archive_install_or_identity_failed'); }
+    }
+    if (!report.failures.includes('archive_install_or_identity_failed')) {
+      report.sdk = { version: (await json(join(sdkRoot, 'package.json'))).version,
+        integrity: lock.packages['node_modules/tsdm-sdk'].integrity, bundleSha256: await sha(join(sdkRoot, 'index.js')) };
+      if (!isDeepStrictEqual(report.sdk, pinned)) report.failures.push('installed_sdk_identity_mismatch');
+      else for (const [index, replay] of replays.entries()) {
+        const journey = report.journeys[index];
+        try { await runReplay(replay, journey); } catch { journey.failure = 'evidence_unverifiable'; }
+        await save();
+      }
+      if (archive && await sha(archive) !== report.candidate.archive.sha256) {
+        report.failures.push('archive_changed_during_replay');
+      }
     }
   }
   if (git('rev-parse', 'HEAD') !== report.candidate.commit || Boolean(git('status', '--porcelain')) !== report.candidate.dirty) {
@@ -318,6 +359,9 @@ try {
     report.verdict = 'qualified';
   }
 } catch { report.failures.push('qualification_runner_failed'); }
+finally {
+  if (directory) await rm(directory, { recursive: true, force: true });
+}
 await save();
 console.log(`v1 ${report.verdict}. Evidence written to ${output}.`);
 process.exitCode = report.verdict === 'qualified' ? 0 : 1;

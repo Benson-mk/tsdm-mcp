@@ -1,8 +1,9 @@
 import { writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import packageMetadata from '../../package.json' with { type: 'json' };
 
 export async function writePrivateJson(path, data) {
   await writeFile(path, JSON.stringify(data), { mode: 0o600, flag: 'wx' });
@@ -12,10 +13,12 @@ export async function writePrivateJson(path, data) {
 export async function startHarness({ name, pool, approvals, certificate, directory, signInDir, effectDir, privateAttachmentResults }) {
   const approvalFile = approvals === undefined ? undefined :
     await writePrivateJson(join(directory, `${name}.json`), { accounts: approvals });
+  const launcher = process.env.TSDM_QUALIFICATION_LAUNCHER;
   const transport = new StdioClientTransport({
-    command: process.execPath,
-    args: ['src/stdio.mjs'],
+    command: launcher ?? process.execPath,
+    args: launcher ? [] : ['src/stdio.mjs'],
     env: {
+      ...(launcher && { PATH: `${dirname(process.execPath)}:${process.env.PATH ?? ''}` }),
       TSDM_ACCOUNT_POOL: pool,
       ...(approvalFile && { TSDM_HARNESS_APPROVALS: approvalFile }),
       NODE_EXTRA_CA_CERTS: certificate,
@@ -32,6 +35,10 @@ export async function startHarness({ name, pool, approvals, certificate, directo
   client.onclose = () => exited.resolve();
   try {
     await client.connect(transport, { timeout: 10_000 });
+    const implementation = client.getServerVersion();
+    if (implementation?.name !== packageMetadata.name || implementation.version !== packageMetadata.version) {
+      throw new Error('The MCP server advertised a different package identity');
+    }
   } catch (error) {
     await transport.close();
     throw error;

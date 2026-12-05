@@ -1,3 +1,4 @@
+#!/usr/bin/env node
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { registerAttachmentDeliveryTools } from './attachment-delivery-tools.mjs';
@@ -15,10 +16,12 @@ import { registerNoticeTools } from './notice-tools.mjs';
 import { registerPacketTools } from './packet-tools.mjs';
 import { registerMessageTools } from './message-tools.mjs';
 import { registerPurchaseTools } from './purchase-tools.mjs';
+import packageMetadata from '../package.json' with { type: 'json' };
 
 try {
   const config = await loadConfiguration(process.env);
-  const server = new McpServer({ name: 'tsdm-mcp', version: '0.1.0' });
+  const { name, version } = packageMetadata;
+  const server = new McpServer({ name, version });
   const accountAccess = createAccountAccess(config);
   registerAccountTools(server, accountAccess);
   registerDiscoveryTools(server, accountAccess);

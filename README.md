@@ -75,7 +75,12 @@ TSDM MCP 让支持 MCP 的客户端或 AI 助手使用你授权的账号访问�
 
 ## 安装与配置
 
-在 POSIX 系统上使用 Node.js 26.x。在本仓库的源码目录运行 `npm ci --engine-strict`。
+在 POSIX 系统上使用 Node.js 26.x。
+
+- **从源码运行**。在本仓库的源码目录运行 `npm ci --engine-strict --ignore-scripts`。
+- **安装已发布版本**。在单独的本地目录中运行 `npm init -y`，再执行 [GitHub Release](https://github.com/Benson-mk/tsdm-mcp/releases) 提供的 `npm install` 命令。发布包包含锁定的依赖，并安装 `node_modules/.bin/tsdm-mcp`。
+
+本地打包和验证方式见 [CI 与发布](docs/releases.md)。
 
 1. 在仓库外创建仅自己可访问的目录，保存以下两个 JSON 文件。用 `chmod 600 accounts.json approvals.json` 限制文件权限，并在本地编辑器中填写账号资料。
 
@@ -103,7 +108,7 @@ TSDM MCP 让支持 MCP 的客户端或 AI 助手使用你授权的账号访问�
    { "accounts": ["A"] }
    ```
 
-2. 在客户端中添加 stdio MCP 服务。启动命令填 Node 可执行文件的绝对路径，参数填本仓库 `src/stdio.mjs` 的绝对路径。给服务进程设置以下环境变量。
+2. 在客户端中添加 stdio MCP 服务。从源码启动时，命令填 Node 可执行文件的绝对路径，参数填本仓库 `src/stdio.mjs` 的绝对路径。使用发布包时，命令填 `node_modules/.bin/tsdm-mcp` 的绝对路径，并确保客户端可通过 `PATH` 找到 Node.js 26。给服务进程设置以下环境变量。
 
    | 变量 | 值 |
    | --- | --- |
