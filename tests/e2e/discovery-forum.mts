@@ -1,8 +1,12 @@
+import type { ForumRoute } from './forum.mts';
+
+type DiscussionId = '40' | '42' | '99';
+
 export const discoveryState = {
-  board: { id: '7', pages: [['40'], ['42']] },
+  board: { id: '7', pages: [['40'], ['42']] satisfies [DiscussionId[], DiscussionId[]] },
   thread: { id: '42', pages: [['101'], ['202', '203']] },
   restrictedThread: { id: '99', readers: ['B'] },
-  search: { id: '8', owner: 'A', keyword: 'fixture skies', pages: [['40'], ['42']] },
+  search: { id: '8', owner: 'A', keyword: 'fixture skies', pages: [['40'], ['42']] satisfies [DiscussionId[], DiscussionId[]] },
   targetPost: { id: '203', text: 'The telescope was beside the north gate.' },
 };
 
@@ -12,25 +16,29 @@ const discussion = {
   99: { tid: 99, fid: 7, subject: 'Restricted observing group' },
 };
 
+function findDiscussion(id: string | null) {
+  return id === '40' || id === '42' || id === '99' ? discussion[id] : undefined;
+}
+
 export function createDiscoveryFixture() {
   let targetText = discoveryState.targetPost.text;
-  let pausePage;
+  let pausePage: (() => void) | undefined;
   let rejectNextPermalink = false;
 
   return {
     pauseNextThreadPage() {
-      return new Promise((resolve) => { pausePage = resolve; });
+      return new Promise<void>((resolve) => { pausePage = resolve; });
     },
-    changeTargetText(text) { targetText = text; },
+    changeTargetText(text: string) { targetText = text; },
     rejectNextPermalink() { rejectNextPermalink = true; },
-    handleRoute({ request, response, url, actor, uid: memberUid, record, answer }) {
+    handleRoute({ request, response, url, actor, uid: memberUid, record, answer }: ForumRoute) {
       if (request.method !== 'GET' || actor === 'guest') return false;
       const query = url.searchParams;
       const uid = Number(memberUid);
       const mod = query.get('mod');
       const page = Number(query.get('page') ?? 1);
-      const send = (body) => { answer({ ok: 1, uid, ...body }); return true; };
-      const redirect = (location) => { response.writeHead(302, { Location: location }); response.end(); return true; };
+      const send = (body: Record<string, unknown>) => { answer({ ok: 1, uid, ...body }); return true; };
+      const redirect = (location: string) => { response.writeHead(302, { Location: location }); response.end(); return true; };
 
       if (url.pathname === '/search.php' && mod === 'forum' && query.get('searchsubmit') === 'yes') {
         if (query.get('srchtxt') === discoveryState.search.keyword && !query.has('searchid')) {
@@ -39,7 +47,7 @@ export function createDiscoveryFixture() {
         }
         if (query.get('searchid') === '8' && !query.has('srchtxt')) {
           record('search-page', { searchId: '8', page });
-          if (actor !== discoveryState.search.owner || page > 2) {
+          if (actor !== discoveryState.search.owner || (page !== 1 && page !== 2)) {
             answer({ ok: 0, uid, message: '搜索结果已过期' });
             return true;
           }
@@ -61,7 +69,7 @@ export function createDiscoveryFixture() {
         record('find-post', { threadId: '42', postId: '203', redirectThreadId: wrongThread ? '99' : '42' });
         return redirect(`/forum.php?mod=viewthread&tid=${wrongThread ? '99' : '42'}&page=2#pid203`);
       }
-      const work = discussion[query.get('tid')];
+      const work = findDiscussion(query.get('tid'));
       if (mod !== 'viewthread' || !work || work.tid === 40) return false;
       const threadId = String(work.tid);
       if (threadId === '99' && actor === 'A') {
@@ -79,7 +87,7 @@ export function createDiscoveryFixture() {
         return true;
       }
       record('thread-page', { threadId, requestedPage: page, servedPage });
-      const post = (pid, position, message) => ({ pid, position, authorid: 222, message });
+      const post = (pid: number, position: number, message: string) => ({ pid, position, authorid: 222, message });
       const posts = threadId === '99' ? [post(9901, 1, 'Observer access confirmed.')]
         : servedPage === 1 ? [post(101, 1, 'Opening discussion.')]
         : [post(202, 2, 'The south gate was closed.'), post(203, 3, targetText)];
