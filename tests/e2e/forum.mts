@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createServer } from 'node:https';
 import { join } from 'node:path';
 
@@ -9,20 +10,35 @@ export const balances = Object.freeze({
   B: { uid: '202', spendableTsb: 91, bankTsb: 800 },
 });
 
-const ajax = (body) => `<?xml version="1.0"?><root><![CDATA[${body}]]></root>`;
+const ajax = (body: string) => `<?xml version="1.0"?><root><![CDATA[${body}]]></root>`;
 const token = () => randomBytes(16).toString('hex');
 
-/** @typedef {{ operation: string, method: 'GET' | 'POST' | 'other', actor: string, [fact: string]: unknown }} ForumRequest */
-/** @typedef {{ request: import('node:http').IncomingMessage, response: import('node:http').ServerResponse,
- * url: URL, actor: string, session: string | null, uid: string,
- * record: (operation: string, facts?: Record<string, unknown>) => void,
- * answer: (body: string | Record<string, unknown>, status?: number) => void }} ForumRoute */
-/** @param {string} directory
- * @param {{ handleRoute?: (route: ForumRoute) => boolean | Promise<boolean>, statusFields?: Record<string, unknown>,
- * traceSessions?: boolean, beforeRoute?: (route: ForumRoute & {issueSession: (name: string) => string, expireSession: () => boolean}) => boolean | Promise<boolean>,
- * afterLogin?: (route: ForumRoute & {alias: string, submitted: (label: string) => void, issueSession: (name: string) => string}) => boolean | Promise<boolean> }} options */
-export async function startForum(directory, { handleRoute, statusFields, traceSessions = false,
-  beforeRoute, afterLogin } = {}) {
+export type FixtureAccount = keyof typeof balances;
+export const fixtureAccounts: readonly FixtureAccount[] = ['A', 'B'];
+export type ForumRequest = { operation: string; method: 'GET' | 'POST' | 'other'; actor: string; [fact: string]: unknown };
+export type ForumRoute = {
+  request: IncomingMessage;
+  response: ServerResponse;
+  url: URL;
+  actor: string;
+  session: string | null;
+  uid: string;
+  record: (operation: string, facts?: Record<string, unknown>) => void;
+  answer: (body: string | Record<string, unknown>, status?: number) => void;
+};
+type IssueSession = (name: FixtureAccount) => string;
+type Route<Result extends ForumRoute = ForumRoute> = (route: Result) => boolean | Promise<boolean>;
+type ForumOptions = {
+  handleRoute?: Route;
+  statusFields?: Record<string, unknown>;
+  traceSessions?: boolean;
+  beforeRoute?: Route<ForumRoute & { issueSession: IssueSession; expireSession: () => boolean }>;
+  afterLogin?: Route<ForumRoute & { alias: FixtureAccount; submitted: (label?: string) => void; issueSession: IssueSession }>;
+};
+type HeldBalance = { actor: FixtureAccount; session: string; spendableTsb: number | undefined };
+
+export async function startForum(directory: string, { handleRoute, statusFields, traceSessions = false,
+  beforeRoute, afterLogin }: ForumOptions = {}) {
   const certificate = join(directory, 'fixture.crt');
   const key = join(directory, 'fixture.key');
   const opensslConfig = join(directory, 'fixture-openssl.cnf');
@@ -41,51 +57,55 @@ subjectAltName = IP:127.0.0.1
     '-config', opensslConfig, '-keyout', key, '-out', certificate,
   ], { stdio: 'ignore' });
 
-  const accounts = Object.fromEntries(Object.entries(balances).map(([alias, { uid }]) => [
-    alias, { uid, loginField: 'username', identifier: token(), password: token() },
-  ]));
-  const sessions = new Map();
-  const wallet = new Map(Object.entries(balances).map(([actor, values]) => [actor, values.spendableTsb]));
-  const forms = new Map();
-  /** @type {ForumRequest[]} */
-  const requests = [];
-  let identityFault = null;
+  const credentials = (alias: FixtureAccount) => ({
+    uid: balances[alias].uid, loginField: 'username', identifier: token(), password: token(),
+  });
+  const accounts = { A: credentials('A'), B: credentials('B') };
+  const sessions = new Map<string, { actor: FixtureAccount; label: string }>();
+  const wallet = new Map<FixtureAccount, number>(fixtureAccounts.map((actor) => [actor, balances[actor].spendableTsb]));
+  const forms = new Map<string, string>();
+  const requests: ForumRequest[] = [];
+  let identityFault: FixtureAccount | 'unverified' | null = null;
   let issuedSessions = 0;
-  let nextBalance;
+  let nextBalance: { entered: PromiseWithResolvers<HeldBalance>; released: PromiseWithResolvers<void> } | undefined;
 
-  function record(request, operation, actor, facts = {}, session = null) {
+  function record(request: IncomingMessage, operation: string, actor: string, facts: Record<string, unknown> = {}, session: string | null = null) {
     requests.push({ operation, method: request.method === 'GET' ? 'GET' :
       request.method === 'POST' ? 'POST' : 'other', actor, ...facts,
       ...(traceSessions && { session }) });
   }
 
-  function answer(response, body, status = 200) {
+  function answer(response: ServerResponse, body: string | Record<string, unknown>, status = 200) {
     response.writeHead(status, {
       'Content-Type': typeof body === 'string' ? 'text/html' : 'application/json',
     });
     response.end(typeof body === 'string' ? body : JSON.stringify(body));
   }
 
-  async function handle(request, response) {
-    const url = new URL(request.url, origin);
+  async function handle(request: IncomingMessage, response: ServerResponse) {
+    const url = new URL(request.url ?? '/', origin);
     const query = url.searchParams;
-    const cookies = new Map((request.headers.cookie ?? '').split(/;\s*/).map((part) => part.split('=')));
-    const signedIn = sessions.get(cookies.get('session'));
+    const cookies = new Map<string, string | undefined>((request.headers.cookie ?? '').split(/;\s*/).map((part) => {
+      const [name, value] = part.split('=');
+      return [name, value];
+    }));
+    const sessionCookie = cookies.get('session');
+    const signedIn = sessionCookie === undefined ? undefined : sessions.get(sessionCookie);
     const actor = signedIn?.actor ?? 'guest';
     const session = signedIn?.label ?? null;
-    const log = (operation, facts) => record(request, operation, actor, facts, session);
-    const issueSession = (name) => {
+    const log: ForumRoute['record'] = (operation, facts) => record(request, operation, actor, facts, session);
+    const issueSession: IssueSession = (name) => {
       const cookie = token();
       const label = `session-${++issuedSessions}`;
       sessions.set(cookie, { actor: name, label });
       response.setHeader('Set-Cookie', `session=${cookie}; Path=/; Secure; HttpOnly`);
       return label;
     };
-    const context = {
-      request, response, url, actor, session, uid: balances[actor]?.uid ?? '0',
+    const context: ForumRoute = {
+      request, response, url, actor, session, uid: signedIn ? balances[signedIn.actor].uid : '0',
       record: log, answer: (body, status) => answer(response, body, status),
     };
-    if (beforeRoute && await beforeRoute({ ...context, issueSession, expireSession: () => sessions.delete(cookies.get('session')) })) return;
+    if (beforeRoute && await beforeRoute({ ...context, issueSession, expireSession: () => sessionCookie !== undefined && sessions.delete(sessionCookie) })) return;
     if (request.method === 'GET' && url.pathname === '/plugin.php' &&
         query.get('id') === 'tsdmapp:api' && query.get('action') === 'status') {
       const observed = actor === 'A' && identityFault ? identityFault : actor;
@@ -93,7 +113,7 @@ subjectAltName = IP:127.0.0.1
       if (observed === 'unverified') return answer(response, { ok: 0 }, 503);
       return answer(response, {
         version: '4.0.0', api: 4, v4: 1, credit_pages: ['credit_base'],
-        ...statusFields, ok: 1, uid: balances[observed]?.uid ?? '0',
+        ...statusFields, ok: 1, uid: observed === 'guest' ? '0' : balances[observed].uid,
       });
     }
     if (request.method === 'GET' && url.pathname === '/home.php' && query.get('mod') === 'spacecp') {
@@ -102,16 +122,16 @@ subjectAltName = IP:127.0.0.1
         return answer(response, '<html>Fictional identity unavailable</html>', 503);
       }
       if (query.get('ac') === 'credit' && query.get('op') === 'base') {
-        const spendableTsb = wallet.get(actor);
+        const spendableTsb = signedIn && wallet.get(signedIn.actor);
         log('balance', traceSessions && spendableTsb !== undefined ? { spendableTsb } : undefined);
         if (!signedIn) return answer(response, { ok: 0 }, 403);
         const hold = nextBalance;
         nextBalance = undefined;
         if (hold) {
-          hold.entered.resolve({ actor, session, spendableTsb });
+          hold.entered.resolve({ actor: signedIn.actor, session: signedIn.label, spendableTsb });
           await hold.released.promise;
         }
-        const { uid } = balances[actor];
+        const { uid } = balances[signedIn.actor];
         return answer(response, {
           ok: 1, type: 'credit_base', schema: 52, uid, timeoffset: 8, logs: [],
           credits: [{ id: 2, title: '天使币', value: spendableTsb }, { id: 3, title: '威望', value: 17 }],
@@ -130,15 +150,15 @@ subjectAltName = IP:127.0.0.1
       }
       if (request.method === 'POST' && query.get('loginsubmit') === 'yes') {
         const body = new URLSearchParams((await Array.fromAsync(request)).join(''));
-        const alias = Object.keys(accounts).find((name) => accounts[name].identifier === body.get('username'));
+        const alias = fixtureAccounts.find((name) => accounts[name].identifier === body.get('username'));
         const formSession = cookies.get('loginForm');
-        const hash = forms.get(formSession);
-        forms.delete(formSession);
+        const hash = formSession === undefined ? undefined : forms.get(formSession);
+        if (formSession !== undefined) forms.delete(formSession);
         if (!alias || accounts[alias].password !== body.get('password') || !hash || hash !== body.get('formhash')) {
           record(request, 'login-submit', alias ?? 'unknown');
           return answer(response, ajax("<script>errorhandle_login('Refused');</script>"));
         }
-        const submitted = (label) => record(request, 'login-submit', alias, {}, label);
+        const submitted = (label?: string) => record(request, 'login-submit', alias, {}, label);
         if (afterLogin && await afterLogin({ ...context, alias, submitted, issueSession })) return;
         submitted(issueSession(alias));
         return answer(response, ajax(`<script>succeedhandle_login('/', 'Welcome', {'username':'fixture-member','uid':'${balances[alias].uid}'});</script>`));
@@ -147,13 +167,13 @@ subjectAltName = IP:127.0.0.1
     if (request.method === 'GET' && url.pathname === '/member.php' &&
         query.get('mod') === 'logging' && query.get('action') === 'logout') {
       log('logout');
-      sessions.delete(cookies.get('session'));
+      sessionCookie !== undefined && sessions.delete(sessionCookie);
       response.setHeader('Set-Cookie', 'session=; Path=/; Secure; HttpOnly; Max-Age=0');
       return answer(response, '<html>Signed out</html>');
     }
     if (url.pathname === '/plugin.php' && query.get('id')?.includes('bank')) {
       log('bank');
-      return answer(response, { savings: balances[actor]?.bankTsb ?? 0 });
+      return answer(response, { savings: signedIn ? balances[signedIn.actor].bankTsb : 0 });
     }
     if (handleRoute && await handleRoute(context)) return;
     log('unexpected');
@@ -166,27 +186,29 @@ subjectAltName = IP:127.0.0.1
       response.destroy();
     });
   });
-  await new Promise((resolve, reject) => {
+  await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
     server.listen(0, '127.0.0.1', resolve);
   });
 
-  const origin = `https://127.0.0.1:${server.address().port}`;
+  const address = server.address();
+  if (!address || typeof address === 'string') throw new Error('Expected a TCP fixture listener.');
+  const origin = `https://127.0.0.1:${address.port}`;
   return {
     accounts,
     certificate,
     origin,
     requests,
-    setIdentityFault(fault) { identityFault = fault; },
-    expireSession(label) {
+    setIdentityFault(fault: FixtureAccount | 'unverified' | null) { identityFault = fault; },
+    expireSession(label: string) {
       for (const [cookie, entry] of sessions) if (entry.label === label) return sessions.delete(cookie);
       return false;
     },
-    setSpendableTsb(actor, amount) { wallet.set(actor, amount); },
+    setSpendableTsb(actor: FixtureAccount, amount: number) { wallet.set(actor, amount); },
     holdNextBalance() {
       if (nextBalance) throw new Error('A fixture balance hold is already queued.');
-      const entered = Promise.withResolvers();
-      const released = Promise.withResolvers();
+      const entered = Promise.withResolvers<HeldBalance>();
+      const released = Promise.withResolvers<void>();
       const hold = { entered, released };
       nextBalance = hold;
       return {
@@ -198,7 +220,7 @@ subjectAltName = IP:127.0.0.1
       };
     },
     async close() {
-      const closed = new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+      const closed = new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
       server.closeAllConnections();
       await closed;
     },

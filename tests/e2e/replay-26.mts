@@ -5,8 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import type { RequestOptions } from '@modelcontextprotocol/sdk/shared/protocol.js';
-import { startForum, type ForumRequest } from './forum.mjs';
-import { observeCreditContention, observeToolResult, startHarness, writePrivateJson } from './harness.mjs';
+import { startForum, type ForumRequest } from './forum.mts';
+import { observeCreditContention, observeToolResult, startHarness, writePrivateJson } from './harness.mts';
 import { createCheckInFixture, seedLegacyAttendance } from './check-in-forum.mts';
 import sdk from '../../node_modules/tsdm-sdk/package.json' with { type: 'json' };
 import lock from '../../package-lock.json' with { type: 'json' };
@@ -32,7 +32,7 @@ const approvals = { H1: ['A', 'B'], H2: ['A'], 'H1-restart': ['A', 'B'] };
 const cases: Case[] = [];
 const initialReport = { ticket: 26, candidate: { revision: git('rev-parse', 'HEAD'), dirty: Boolean(git('status', '--porcelain')) },
   sdk: { version: sdk.version, integrity: lock.packages['node_modules/tsdm-sdk'].integrity },
-  fixture: { files: Object.fromEntries(await Promise.all(['replay-26.mts', 'check-in-forum.mts', 'forum.mjs', 'harness.mjs']
+  fixture: { files: Object.fromEntries(await Promise.all(['replay-26.mts', 'check-in-forum.mts', 'forum.mts', 'harness.mts']
     .map(async (name) => [name, await hash(`./${name}`)]))),
     reset: { accounts: { A: '101', B: '202' }, approvals, dayStart: day, attendance: [], pendingEffects: 0 } } };
 type Snapshot = ReturnType<typeof fixture.snapshot>;

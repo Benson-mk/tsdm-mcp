@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import type { ForumRoute } from './forum.mjs';
+import type { ForumRoute } from './forum.mts';
 
 export type Buyer = 'A' | 'B';
 export type TargetId = '42' | '43' | '44' | '45' | '46' | '47' | '48' | '49';

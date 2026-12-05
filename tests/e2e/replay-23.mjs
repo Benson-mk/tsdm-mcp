@@ -4,8 +4,8 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { startForum } from './forum.mjs';
-import { observeToolResult, startHarness, writePrivateJson } from './harness.mjs';
+import { startForum } from './forum.mts';
+import { observeToolResult, startHarness, writePrivateJson } from './harness.mts';
 import { createAuthoringFixture, initialPosts } from './authoring-forum.mjs';
 import { interruptAfterAcceptance } from './send-interruption.mjs';
 
@@ -16,7 +16,7 @@ const sdk = JSON.parse(await readFile('node_modules/tsdm-sdk/package.json', 'utf
 const lock = JSON.parse(await readFile('package-lock.json', 'utf8'));
 const report = { ticket: 23, candidate: { revision: git('rev-parse', 'HEAD'), dirty: Boolean(git('status', '--porcelain')) },
   sdk: { version: sdk.version, integrity: lock.packages['node_modules/tsdm-sdk'].integrity },
-  fixture: { sha256: await hash('./authoring-forum.mjs'), sharedForumSha256: await hash('./forum.mjs'),
+  fixture: { sha256: await hash('./authoring-forum.mjs'), sharedForumSha256: await hash('./forum.mts'),
     reset: { boardId: '7', threadId: '42', authors: initialPosts.map(({ postId, authorId }) => ({ postId, authorId })),
       approvals: { H1: ['A', 'B'] }, accounts: { A: '101', B: '202' }, signedInSessions: 0 } }, cases: [] };
 const fixture = createAuthoringFixture();

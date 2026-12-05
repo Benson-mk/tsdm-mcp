@@ -2,7 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import type { ForumRoute } from './forum.mjs';
+import type { ForumRoute } from './forum.mts';
 
 type Member = 'A' | 'B';
 type Outcome = 'held' | 'crash-before-completion' | 'dropped-after-attendance' | 'dropped-without-attendance';

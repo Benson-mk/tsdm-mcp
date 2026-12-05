@@ -27,7 +27,7 @@
   ],
   "scripts": {
     "start": "node src/stdio.mjs",
-    "test:e2e": "node tests/e2e/replay.mjs",
+    "test:e2e": "node tests/e2e/replay.mts",
     "qualify:v1": "node tests/e2e/qualify-v1.mjs",
     "check": "tsc --noEmit",
     "build": "tsc && node scripts/runtime-files.mts build",

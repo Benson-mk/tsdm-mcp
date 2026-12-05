@@ -110,11 +110,11 @@ function replayInput(name) {
 }
 
 const fixtureFiles = {
-  18: ['forum.mjs', 'harness.mjs'], 19: ['forum.mjs', 'harness.mjs', 'sign-in-forum.mjs'],
+  18: ['forum.mts', 'harness.mts'], 19: ['forum.mts', 'harness.mts', 'sign-in-forum.mts'],
   21: ['discovery-forum.mjs'],
   26: ['replay-26', 'forum', 'harness'], 27: ['replay-27', 'forum', 'harness', 'seller-forum'],
   29: ['paid-thread-forum', 'check-in-forum'],
-  30: ['replay-30.mts'], 32: ['forum.mjs', 'harness.mjs', 'seller-forum.mts', 'replay-32.mjs'],
+  30: ['replay-30.mts'], 32: ['forum.mts', 'harness.mts', 'seller-forum.mts', 'replay-32.mjs'],
 };
 const replayDependencies = {
   19: ['replay-evidence.mjs'], 22: ['send-interruption.mjs'], 23: ['send-interruption.mjs'],

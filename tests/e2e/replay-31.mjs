@@ -6,8 +6,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
-import { startForum } from './forum.mjs';
-import { observeToolResult, startHarness, writePrivateJson } from './harness.mjs';
+import { startForum } from './forum.mts';
+import { observeToolResult, startHarness, writePrivateJson } from './harness.mts';
 import { attachmentCases, createDeliveryFixture, postId, threadId } from './delivery-forum.mjs';
 
 const faultMode = process.argv.includes('--privacy-fault');
@@ -42,7 +42,7 @@ const privateResults = { H1: true, H2: true, H3: false };
 const fileEvidence = { byteCount: fixture.file.length, sha256: sha(fixture.file) };
 const report = { ticket: 31, candidate: { revision: git('rev-parse', 'HEAD'), dirty: Boolean(git('status', '--porcelain')) },
   sdk: { version: sdk.version, integrity: lock.packages['node_modules/tsdm-sdk'].integrity },
-  fixture: { sha256: await hash('./delivery-forum.mjs'), sharedForumSha256: await hash('./forum.mjs'), harnessSha256: await hash('./harness.mjs'),
+  fixture: { sha256: await hash('./delivery-forum.mjs'), sharedForumSha256: await hash('./forum.mts'), harnessSha256: await hash('./harness.mts'),
     reset: { approvals, privateResults, accessibleTo: 'A', signedInSessions: 0, threadId, postId, attachmentCases, fileEvidence } }, cases: [] };
 const tool = 'deliver_forum_attachment';
 const clients = new Map();

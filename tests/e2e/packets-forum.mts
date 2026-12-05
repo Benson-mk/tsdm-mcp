@@ -1,4 +1,4 @@
-import type { ForumRoute } from './forum.mjs';
+import type { ForumRoute } from './forum.mts';
 
 export const awardPath = '/plugin.php?id=tsdmbet:awardPacket&action=getaward&tid=70&awardid=11';
 export const packetTargets = { 71: { id: '701', gated: false }, 72: { id: '702', gated: true } };

@@ -3,7 +3,7 @@
 Run from a clean checkout on a POSIX system with Node.js 26.x, npm, Git, and OpenSSL.
 
 ```sh
-npm ci --engine-strict && npm run test:e2e && node tests/e2e/replay-18.mjs
+npm ci --engine-strict && npm run test:e2e && node tests/e2e/replay-18.mts
 ```
 
 The #17 regression replay writes `artifacts/ticket-17.json`. The #18 replay writes its own report at `artifacts/ticket-18.json` and exits with a nonzero status if a case fails. Both suites drive the public stdio tools against an independent fictional HTTPS forum.
@@ -16,4 +16,4 @@ The report records the candidate and SDK revisions, fixture source hashes, reset
 
 ## Add a domain fixture
 
-A ticket’s independent replay can use `startForum(directory, { handleRoute, statusFields })` from `tests/e2e/forum.mjs`. Add domain dispatch in that ticket’s fixture module. The shared fixture handles login, identity, and credit balance routes first, then calls `handleRoute` for unmatched requests. The callback receives `{ request, response, url, actor, uid, session, record, answer }`. The URL uses the loopback forum’s actual origin. Call `record(operation, safeFacts)` with fictional identifiers and allowlisted facts, answer with `answer(body, status)` or the HTTP response, and return `true`. Return `false` for unmatched routes. Supply advertised capabilities with `statusFields`. The base fixture supplies the session’s UID. Existing replays can continue calling `startForum(directory)` without options.
+A ticket’s independent replay can use `startForum(directory, { handleRoute, statusFields })` from `tests/e2e/forum.mts`. Add domain dispatch in that ticket’s fixture module. The shared fixture handles login, identity, and credit balance routes first, then calls `handleRoute` for unmatched requests. The callback receives `{ request, response, url, actor, uid, session, record, answer }`. The URL uses the loopback forum’s actual origin. Call `record(operation, safeFacts)` with fictional identifiers and allowlisted facts, answer with `answer(body, status)` or the HTTP response, and return `true`. Return `false` for unmatched routes. Supply advertised capabilities with `statusFields`. The base fixture supplies the session’s UID. Existing replays can continue calling `startForum(directory)` without options.
