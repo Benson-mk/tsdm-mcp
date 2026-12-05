@@ -19,7 +19,7 @@ The internal `withVerifiedSend` helper runs a writer in the existing verified ac
 Run in a clean checkout with Node.js 26.x on POSIX, npm, Git, and OpenSSL available.
 
 ```sh
-npm ci --engine-strict && node tests/e2e/replay-22.mjs
+npm ci --engine-strict && node tests/e2e/replay-22.mts
 ```
 
 The fictional HTTPS forum accepts one reply and holds the acknowledgement. The reusable `interruptAfterAcceptance` test helper waits for the fixture’s acceptance checkpoint, sends `SIGKILL` to the original MCP child, and observes whether the original harness received a result. After restart the replay performs separate reads as A, with a matching post first and zero matches after the forum hides it. Both reads preserve the original harness’s unknown outcome and make zero reply submissions.

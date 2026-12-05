@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { containsPrivateValue, failedEvidence, injectReportCanary, probePrivateReport, writeReplayEvidence } from './replay-evidence.mjs';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -7,16 +8,21 @@ import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { startForum } from './forum.mjs';
+import type { Facts, Forum, ForumRequest, Harness, Observation, ReplayCase, ReplayOutcome, TraceEvidence } from './authoring-replay-types.mts';
+import sdk from '../../node_modules/tsdm-sdk/package.json' with { type: 'json' };
+import lock from '../../package-lock.json' with { type: 'json' };
 import { observeToolResult, startHarness, writePrivateJson } from './harness.mjs';
-import { createMessageFixture } from './messages-forum.mjs';
+import { createMessageFixture, type Conversation, type StoredMessage } from './messages-forum.mts';
+
+type MessageState = ReturnType<ReturnType<typeof createMessageFixture>['snapshot']>;
+type Evidence = TraceEvidence & { before: MessageState; after: MessageState; caller: Observation };
+type CapturedReport = Facts & { ticket: 25; verdict: 'pass' | 'fail'; cases: unknown[] };
 
 const faultMode = process.argv.includes('--privacy-fault');
 const faultPath = 'artifacts/ticket-25-privacy-fault.json';
 const reportPath = faultMode ? faultPath : 'artifacts/ticket-25.json';
-const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
-const hash = async (file) => createHash('sha256').update(await readFile(new URL(file, import.meta.url))).digest('hex');
-const sdk = JSON.parse(await readFile('node_modules/tsdm-sdk/package.json', 'utf8'));
-const lock = JSON.parse(await readFile('package-lock.json', 'utf8'));
+const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8' }).trim();
+const hash = async (file: string) => createHash('sha256').update(await readFile(new URL(file, import.meta.url))).digest('hex');
 // Run the fault cases under a parent that can inspect stdout and stderr privately.
 const childMode = process.argv.includes('--capture-child');
 if (!childMode) {
@@ -25,83 +31,108 @@ if (!childMode) {
   const child = spawnSync(process.execPath, [fileURLToPath(import.meta.url), '--capture-child'], {
     encoding: 'utf8', env: { ...process.env, TSDM_TEST_PRIVATE_MARKER: privacyMarker },
   });
-  let report;
-  try { report = JSON.parse(await readFile(reportPath, 'utf8')); } catch { /* No readable evidence. */ }
+  let report: CapturedReport | undefined;
+  try {
+    const parsed: unknown = JSON.parse(await readFile(reportPath, 'utf8'));
+    if (parsed && typeof parsed === 'object' && 'ticket' in parsed && parsed.ticket === 25 &&
+        'verdict' in parsed && (parsed.verdict === 'pass' || parsed.verdict === 'fail') &&
+        'cases' in parsed && Array.isArray(parsed.cases)) {
+      report = { ...parsed, ticket: parsed.ticket, verdict: parsed.verdict, cases: parsed.cases };
+    }
+  } catch { /* No readable evidence. */ }
   const expectedSummary = `Ticket #25 replay ${report?.verdict}. Evidence written to ${reportPath}.\n`;
   const failureOutputSafe = !child.stdout?.includes(privacyMarker) && !child.stderr?.includes(privacyMarker) &&
     child.stdout === expectedSummary && child.stderr === '';
   const probe = await probePrivateReport(fileURLToPath(import.meta.url), faultPath, 25);
-  report ??= failedEvidence(25, 'missing_or_invalid_child_evidence');
-  report.cases?.push(probe);
-  report.failureOutputSafe = failureOutputSafe;
-  if (!failureOutputSafe || child.status !== 0 || probe.verdict !== 'pass') report.verdict = 'fail';
-  const saved = await writeReplayEvidence(reportPath, report);
+  if (report) {
+    report.cases.push(probe);
+    report.failureOutputSafe = failureOutputSafe;
+    if (!failureOutputSafe || child.status !== 0 || probe.verdict !== 'pass') report.verdict = 'fail';
+  }
+  const saved = await writeReplayEvidence(reportPath, report ?? failedEvidence(25, 'missing_or_invalid_child_evidence'));
   console.log(`Ticket #25 replay ${saved.verdict}. Evidence written to ${reportPath}.`);
   process.exit(saved.verdict === 'pass' ? 0 : 1);
 }
 const fixture = createMessageFixture(process.env.TSDM_TEST_PRIVATE_MARKER);
-const report = { ticket: 25, candidate: { revision: git('rev-parse', 'HEAD'), dirty: Boolean(git('status', '--porcelain')) },
+const outcome: ReplayOutcome & { privacyVerified?: boolean } = {};
+const fixtureOutcome: { expectedConfigFilesOnly?: boolean } = {};
+const report = {
+  ...outcome, ticket: 25, candidate: { revision: git('rev-parse', 'HEAD'), dirty: Boolean(git('status', '--porcelain')) },
   sdk: { version: sdk.version, integrity: lock.packages['node_modules/tsdm-sdk'].integrity },
-  fixture: { sha256: await hash('./messages-forum.mjs'), sharedForumSha256: await hash('./forum.mjs'),
+  fixture: { ...fixtureOutcome, replaySha256: await hash(import.meta.url), sha256: await hash('./messages-forum.mts'), sharedForumSha256: await hash('./forum.mjs'),
     harnessSha256: await hash('./harness.mjs'), reset: { accounts: { A: '101', B: '202' }, approvals: { H1: ['A', 'B'] },
-      signedInSessions: 0, state: fixture.snapshot() } }, cases: [] };
+      signedInSessions: 0, state: fixture.snapshot() } }, cases: [] as ReplayCase<Evidence>[] };
 const directory = await mkdtemp(join(tmpdir(), 'tsdm-mcp-messages-'));
 const list = 'list_private_conversations';
 const open = 'open_private_conversation';
 const send = 'send_private_message';
-const req = (operation, actor, session = null, facts = {}) => ({ operation,
+const req = (operation: string, actor: string, session: string | null = null, facts: Facts = {}): ForumRequest => ({ operation,
   method: ['login-submit', 'pm-send'].includes(operation) ? 'POST' : 'GET', actor, session, ...facts });
-const status = (actor, session = null) => req('status', actor, session, { identity: actor });
-const signIn = (actor, session) => [status('guest'), req('login-form', 'guest'), req('login-submit', actor, session), status(actor, session)];
-const state = (unreadA, stored = []) => ({ unread: { A: unreadA, B: ['301'] }, stored });
-const roster = (actor, threads) => ({ status: 'ok', account: actor, uid: report.fixture.reset.accounts[actor], closed: false, omittedGroups: 0,
-  conversations: Object.entries(threads).map(([peerId, thread]) => ({ id: thread.id, peerId, peerName: `Fictional peer ${peerId}`,
-    preview: thread.messages.at(-1).text, unread: thread.unread, timestamp: thread.messages.at(-1).time })) });
-const conversation = (thread, peerId = '301') => ({ status: 'ok', account: 'A', uid: '101', peerId, effect: 'may-mark-read',
+const status = (actor: string, session: string | null = null) => req('status', actor, session, { identity: actor });
+const signIn = (actor: string, session: string) => [status('guest'), req('login-form', 'guest'), req('login-submit', actor, session), status(actor, session)];
+const state = (unreadA: string[], stored: StoredMessage[] = []): MessageState => ({ unread: { A: unreadA, B: ['301'] }, stored });
+const roster = (actor: 'A' | 'B', threads: Record<string, Conversation>) => ({ status: 'ok', account: actor, uid: report.fixture.reset.accounts[actor], closed: false, omittedGroups: 0,
+  conversations: Object.entries(threads).map(([peerId, thread]) => {
+    const latest = thread.messages[thread.messages.length - 1];
+    return { id: thread.id, peerId, peerName: `Fictional peer ${peerId}`,
+      preview: latest.text, unread: thread.unread, timestamp: latest.time };
+  }) });
+const conversation = (thread: Conversation, peerId = '301') => ({ status: 'ok', account: 'A', uid: '101', peerId, effect: 'may-mark-read',
   peerName: `Fictional peer ${peerId}`, page: 1, pages: 1, hasNext: false, count: thread.messages.length,
   messages: thread.messages.map(({ id, senderId, text, time }) => ({ id, senderId, sender: senderId === '101' ? 'Fictional account A' : `Fictional peer ${senderId}`,
     time, body: [{ kind: 'text', text }] })) });
-function safe(data) {
+type PublicMessageResult = Facts & {
+  conversations?: ReturnType<typeof roster>['conversations'];
+  messages?: ReturnType<typeof conversation>['messages'];
+};
+
+function safe(data: PublicMessageResult): Facts {
   const { conversations, messages, ...summary } = data;
   if (conversations) summary.conversations = conversations.map(({ id, peerId, unread }) => ({ id, peerId, unread, previewMatched: true }));
   if (messages) summary.messages = messages.map(({ id, senderId }) => ({ id, senderId, bodyMatched: true }));
   return summary;
 }
-const receipt = (data, isError = false) => ({ outcome: 'tool-result', isError, data: safe(data) });
-const counts = (requests) => ({ total: requests.length, sends: requests.filter(({ operation }) => operation === 'pm-send').length,
+const receipt = (data: PublicMessageResult, isError = false) => ({ outcome: 'tool-result', isError, data: safe(data) });
+const counts = (requests: ForumRequest[]) => ({ total: requests.length, sends: requests.filter(({ operation }) => operation === 'pm-send').length,
   opens: requests.filter(({ operation }) => operation === 'pm-open').length,
   nativeLists: requests.filter(({ operation }) => operation === 'native-pm-list').length,
   asB: requests.filter(({ actor }) => actor === 'B').length,
   unexpected: requests.filter(({ operation }) => ['unexpected', 'fixture-error'].includes(operation)).length });
-let forum;
-let harness;
-let pool;
-let initialFiles;
+let forum: Forum | undefined;
+let harness: Harness | undefined;
+let pool: string;
+let initialFiles: string[] | undefined;
 const privateValues = [directory];
-const launch = async (name) => { harness = await startHarness({ name, pool, directory, certificate: forum.certificate, approvals: ['A', 'B'] }); };
+const launch = async (name: string) => {
+  assert(forum);
+  harness = await startHarness({ name, pool, directory, certificate: forum.certificate, approvals: ['A', 'B'] });
+};
 const close = async () => {
   if (!harness) return;
   await harness.close();
   if (harness.stderrBytes()) report.unexpectedStderr = true;
   harness = undefined;
 };
-const call = (tool, input, expected, isError = false) => async () => {
+const call = (tool: string, input: Facts, expected: PublicMessageResult, isError = false) => async (): Promise<Observation> => {
+  assert(harness);
   const result = await harness.call(tool, input);
   if (Object.keys(result).some((key) => !['content', 'structuredContent', 'isError'].includes(key))) return { outcome: 'unexpected-tool-result' };
   const observation = observeToolResult(result, expected, isError);
-  return observation.data ? receipt(observation.data, observation.isError) : observation;
+  return observation.outcome === 'tool-result' ? receipt(expected, isError) : observation;
 };
-async function check(id, input, trace, before, after, caller, run, faultPoint = null) {
+async function check(id: string, input: Facts, trace: ForumRequest[], before: MessageState, after: MessageState,
+  caller: Observation, run: () => Promise<Observation>, faultPoint: string | null = null) {
+  assert(forum);
   const start = forum.requests.length;
   const actualBefore = fixture.snapshot();
-  let value;
+  let value: Observation;
   try { value = await run(); } catch { value = { outcome: 'harness-call-failed' }; }
   const orderedRequests = forum.requests.slice(start);
   const expected = { orderedRequests: trace, counts: counts(trace), before, after, caller };
   const observed = { orderedRequests, counts: counts(orderedRequests), before: actualBefore, after: fixture.snapshot(), caller: value };
   report.cases.push({ id, harness: 'H1', input, faultPoint, expected, observed,
     verdict: isDeepStrictEqual(expected, observed) ? 'pass' : 'fail' });
-  return value.data;
+  return value;
 }
 
 try {
@@ -138,7 +169,7 @@ try {
     openedState, openedState, receipt(refused, true), call(send, { ...sendToOther, message: fixture.drafts.accepted }, refused, true));
 
   const ack = { status: 'accepted', account: 'A', uid: '101', peerId: '301', messageId: '2001' };
-  const posted = { actor: 'A', peer: '301', id: '2001' };
+  const posted: StoredMessage = { actor: 'A', peer: '301', id: '2001' };
   const acceptedState = state(['302'], [posted]);
   const saved = await check('one-send-returns-matching-acknowledgement', deliberate, [a1,
     req('pm-dialog', 'A', 'session-1', { peer: '301', markedRead: false }),
@@ -156,7 +187,9 @@ try {
   await check('restart-with-no-automatic-replay', {}, [], landed, landed, { outcome: 'connected', callerRetainedReceipt: true }, async () => {
     await close();
     await launch('H1-restart');
-    return { outcome: 'connected', callerRetainedReceipt: saved?.messageId === '2001' };
+    const data = saved.data;
+    return { outcome: 'connected', callerRetainedReceipt: Boolean(data && typeof data === 'object' &&
+      'messageId' in data && data.messageId === '2001') };
   });
   const current = conversation(fixture.threads.A['301']);
   await check('current-conversation-is-separate-from-send-receipt', deliberate, [

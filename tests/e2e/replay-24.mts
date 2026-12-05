@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -6,53 +7,68 @@ import { join } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 import { startForum } from './forum.mjs';
+import type { Facts, Forum, ForumRequest, Harness, Observation, ReplayCase, ReplayOutcome, TraceEvidence } from './authoring-replay-types.mts';
+import sdk from '../../node_modules/tsdm-sdk/package.json' with { type: 'json' };
+import lock from '../../package-lock.json' with { type: 'json' };
 import { observeToolResult, startHarness, writePrivateJson } from './harness.mjs';
-import { arrivedNotice, createNoticeFixture, finalNotice, initialNotices, newerNotice } from './notices-forum.mjs';
+import { arrivedNotice, createNoticeFixture, finalNotice, initialNotices, newerNotice, type FixtureNotice } from './notices-forum.mts';
+
+import type { UnreadNoticePoll } from 'tsdm-sdk';
+
+type UnreadState = ReturnType<ReturnType<typeof createNoticeFixture>['snapshot']>;
+type Evidence = TraceEvidence & { before: UnreadState; after: UnreadState; caller: Observation };
+type FixtureOutcome = { finalUnread?: UnreadState };
+type NoticeScope = Pick<UnreadNoticePoll, 'window' | 'accountCoverage' | 'stop'>;
 
 const reportPath = 'artifacts/ticket-24.json';
-const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
-const hash = async (file) => createHash('sha256').update(await readFile(new URL(file, import.meta.url))).digest('hex');
-const sdk = JSON.parse(await readFile('node_modules/tsdm-sdk/package.json', 'utf8'));
-const lock = JSON.parse(await readFile('package-lock.json', 'utf8'));
+const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8' }).trim();
+const hash = async (file: string) => createHash('sha256').update(await readFile(new URL(file, import.meta.url))).digest('hex');
 const fixture = createNoticeFixture();
+const outcome: ReplayOutcome & { unsafeCallerResult?: boolean } = {};
+const fixtureOutcome: FixtureOutcome = {};
 const report = {
+  ...outcome,
   ticket: 24,
   candidate: { revision: git('rev-parse', 'HEAD'), dirty: Boolean(git('status', '--porcelain')) },
   sdk: { version: sdk.version, integrity: lock.packages['node_modules/tsdm-sdk'].integrity },
-  fixture: { sha256: await hash('./notices-forum.mjs'), sharedForumSha256: await hash('./forum.mjs'),
+  fixture: { ...fixtureOutcome, replaySha256: await hash(import.meta.url), sha256: await hash('./notices-forum.mts'), sharedForumSha256: await hash('./forum.mjs'),
     harnessSha256: await hash('./harness.mjs'), reset: { accounts: { A: '101', B: '202' }, approvals: { H1: ['A', 'B'] },
       signedInSessions: 0, unread: fixture.snapshot() } },
-  cases: [],
+  cases: [] as ReplayCase<Evidence>[],
 };
 const directory = await mkdtemp(join(tmpdir(), 'tsdm-mcp-notices-'));
 const scan = 'scan_unread_notices';
 const mark = 'mark_unread_notices_read';
-const request = (operation, actor, session = null, facts = {}) => ({
+const request = (operation: string, actor: string, session: string | null = null, facts: Facts = {}): ForumRequest => ({
   operation, method: ['login-submit', 'seen'].includes(operation) ? 'POST' : 'GET', actor, session, ...facts,
 });
-const status = (actor, session = null) => request('status', actor, session, { identity: actor });
-const signIn = (actor, session) => [status('guest'), request('login-form', 'guest'), request('login-submit', actor, session), status(actor, session)];
-const page = (actor, session, position, ...ids) => request('notify', actor, session, { ...position, ids });
-const seen = (session, effect) => request('seen', 'A', session, { noticeOnly: true, matchesFirstPage: true, effect });
-const toolResult = (data, isError = false) => ({ outcome: 'tool-result', isError, data });
-const notice = ({ id, dateline, text }) => ({ id, dateline, type: 'system', authorId: '0', body: [{ kind: 'text', text }], postDestinations: [] });
-const result = (account, rows, forumUnreadCount, nextSince, window = 'complete', accountCoverage = 'exhausted', stop = 'exhausted') => ({
+const status = (actor: string, session: string | null = null) => request('status', actor, session, { identity: actor });
+const signIn = (actor: string, session: string) => [status('guest'), request('login-form', 'guest'), request('login-submit', actor, session), status(actor, session)];
+const page = (actor: string, session: string, position: Facts, ...ids: string[]) => request('notify', actor, session, { ...position, ids });
+const seen = (session: string, effect: string) => request('seen', 'A', session, { noticeOnly: true, matchesFirstPage: true, effect });
+const toolResult = (data: Facts, isError = false) => ({ outcome: 'tool-result', isError, data });
+const notice = ({ id, dateline, text }: FixtureNotice) => ({ id, dateline, type: 'system', authorId: '0', body: [{ kind: 'text', text }], postDestinations: [] });
+const result = (account: 'A' | 'B', rows: FixtureNotice[], forumUnreadCount: number, nextSince: number,
+  window: NoticeScope['window'] = 'complete', accountCoverage: NoticeScope['accountCoverage'] = 'exhausted',
+  stop: NoticeScope['stop'] = 'exhausted') => ({
   status: 'ok', account, uid: report.fixture.reset.accounts[account], rows: rows.map(notice), window, accountCoverage, stop, forumUnreadCount, nextSince,
 });
-const markResult = (status, forumUnreadCount, nextSince, window = 'complete', accountCoverage = 'exhausted', stop = 'exhausted') => ({
+const markResult = (status: string, forumUnreadCount: number, nextSince: number, window: NoticeScope['window'] = 'complete',
+  accountCoverage: NoticeScope['accountCoverage'] = 'exhausted', stop: NoticeScope['stop'] = 'exhausted') => ({
   status, account: 'A', uid: '101', window, accountCoverage, stop, forumUnreadCount, nextSince,
 });
-function counts(requests) {
-  const count = (operation) => requests.filter((entry) => entry.operation === operation).length;
+function counts(requests: ForumRequest[]) {
+  const count = (operation: string) => requests.filter((entry) => entry.operation === operation).length;
   return { total: requests.length, polls: count('notify'), seen: count('seen'), nativeNoticeOpens: count('native-notices-open'),
     asB: requests.filter(({ actor }) => actor === 'B').length,
     unexpected: count('unexpected') + count('fixture-error') + count('invalid-notice-request') + count('invalid-notice-poll') };
 }
 
-let forum;
-let harness;
-let privateValues = [];
-async function call(tool, input, expected, isError = false) {
+let forum: Forum | undefined;
+let harness: Harness | undefined;
+let privateValues: string[] = [];
+async function call(tool: string, input: Facts, expected: Facts, isError = false): Promise<Observation> {
+  assert(harness);
   const raw = await harness.call(tool, input);
   if ([...privateValues, ...fixture.privateValues].some((value) => JSON.stringify(raw).includes(value)) ||
       Object.keys(raw).some((key) => !['isError', 'structuredContent', 'content'].includes(key))) {
@@ -62,10 +78,12 @@ async function call(tool, input, expected, isError = false) {
   return observeToolResult(raw, expected, isError);
 }
 
-async function runCase(id, input, orderedRequests, before, after, caller, invoke, faultPoint = null) {
+async function runCase(id: string, input: Facts | null, orderedRequests: ForumRequest[], before: UnreadState, after: UnreadState,
+  caller: Observation, invoke: () => Observation | Promise<Observation>, faultPoint: string | null = null) {
+  assert(forum);
   const start = forum.requests.length;
   const observedBefore = fixture.snapshot();
-  let observedCaller;
+  let observedCaller: Observation;
   try { observedCaller = await invoke(); } catch { observedCaller = { outcome: 'harness-call-failed' }; }
   const observedRequests = forum.requests.slice(start);
   const expected = { orderedRequests, counts: counts(orderedRequests), before, after, caller };
@@ -73,7 +91,7 @@ async function runCase(id, input, orderedRequests, before, after, caller, invoke
     after: fixture.snapshot(), caller: observedCaller };
   report.cases.push({ id, input, faultPoint, harness: 'H1', expected, observed,
     verdict: isDeepStrictEqual(expected, observed) ? 'pass' : 'fail' });
-  return observedCaller.data;
+  return observedCaller;
 }
 
 try {
@@ -90,8 +108,8 @@ try {
   ], initial, initial, toolResult(first), () => call(scan, scanInput, first));
 
   const activeA = status('A', 'session-1');
-  const startA = (since, ...ids) => page('A', 'session-1', { since }, ...ids);
-  const nextA = (before, ...ids) => page('A', 'session-1', { before }, ...ids);
+  const startA = (since: number, ...ids: string[]) => page('A', 'session-1', { since }, ...ids);
+  const nextA = (before: string, ...ids: string[]) => page('A', 'session-1', { before }, ...ids);
   const deliberate = { account: 'A', confirm: true };
   fixture.limitNextContinuation();
   const partial = result('A', initialNotices.A.slice(0, 2), 3, 1000, 'partial', 'unproven', 'rate-limited');
@@ -105,7 +123,9 @@ try {
   fixture.arrive('A', arrivedNotice);
   await setTimeout(1150);
   const withArrival = { A: ['704', '703', '702', '701'], B: ['801'] };
-  const resumeInput = partialReceipt && { account: 'A', since: partialReceipt.nextSince };
+  const data = partialReceipt.data;
+  const resumeInput = data && typeof data === 'object' && 'nextSince' in data && typeof data.nextSince === 'number'
+    ? { account: 'A', since: data.nextSince } : null;
   const resumed = result('A', [arrivedNotice, ...initialNotices.A.slice(0, 2)], 4, 1310);
   await runCase('harness-reuses-its-bound-to-read-current-state', resumeInput ?? null, [
     activeA, startA(1000, '704', '703'), nextA('1200_703', '702', '701'),

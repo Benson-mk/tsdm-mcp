@@ -11,7 +11,7 @@ Previews, messages, and receipts go to the requesting harness over its own stdio
 ## Replay
 
 ```sh
-npm ci --engine-strict && node tests/e2e/replay-25.mjs
+npm ci --engine-strict && node tests/e2e/replay-25.mts
 ```
 
 Use Node.js 26.x, npm, Git, and OpenSSL on a POSIX system. The replay drives the documented MCP tools against a fictional HTTPS forum. It writes `artifacts/ticket-25.json` with candidate and SDK revisions, fixture state, read flags, ordered requests, counts, and caller results. It compares private drafts, previews, and message bodies in memory. The report records comparison results and fictional IDs. It checks that the child processes emit no stderr and that the fixture directory contains only the expected configuration and TLS files after restart.

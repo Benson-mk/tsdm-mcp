@@ -57,7 +57,7 @@ export const replays = [
     'lost-save-response-leaves-initiating-attempt-uncertain', 'restart-without-repeating-the-save', 'inspect-A-current-favorite-after-restart',
     'B-still-lacks-A-interrupted-favorite', 'reported-absence-requires-a-complete-list', 'partial-list-does-not-establish-absence',
   ]],
-  [22, 'reply-forum.mjs', 'Reply outcomes, process death and no resend', [
+  [22, 'reply-forum.mts', 'Reply outcomes, process death and no resend', [
     'published-with-exact-permalink', 'moderation-acknowledged-without-a-public-permalink',
     'forum-refuses-one-dispatched-reply', 'missing-account-stops-before-forum-requests',
     'empty-draft-stops-before-opening-a-form', 'A-denied-with-zero-submissions-and-zero-B-requests', 'B-can-reply-when-deliberately-selected',
@@ -65,20 +65,20 @@ export const replays = [
     'restart-without-automatic-resend', 'read-as-A-finds-matching-text-without-a-receipt',
     'read-as-A-finds-no-match-without-changing-attempt-outcome',
   ]],
-  [23, 'authoring-forum.mjs', 'Start threads, quote and edit exact posts', [
+  [23, 'authoring-forum.mts', 'Start threads, quote and edit exact posts', [
     'new-thread-confirms-opening-post', 'new-thread-pending-moderation', 'one-new-thread-submission-refused',
     'new-thread-unknown-after-HTTP-loss', 'quote-exact-B-reply-as-A', 'edit-own-opening-post-by-exact-id',
     'edit-own-reply-by-exact-id', 'A-cannot-edit-B-post', 'accepted-new-thread-MCP-killed-before-receipt',
     'restart-with-zero-automatic-submissions',
   ]],
-  [24, 'notices-forum.mjs', 'Unread scans and separate acknowledgement', [
+  [24, 'notices-forum.mts', 'Unread scans and separate acknowledgement', [
     'completed-read-only-window', 'rate-limited-continuation-preserves-rows-and-bound', 'cooldown-blocks-immediate-acknowledgement',
     'harness-reuses-its-bound-to-read-current-state', 'mark-requires-deliberate-confirmation', 'partial-proof-cannot-mark',
     'forum-reports-newer-notices-without-clearing', 'separate-mark-clears-A-including-older-unread',
     'independent-readback-finds-A-cleared', 'independent-readback-finds-B-still-unread',
     'lost-mark-acknowledgement-is-unknown-without-replay', 'fresh-read-shows-current-state-after-unknown-mark',
   ]],
-  [25, 'messages-forum.mjs', 'One-to-one PMs and caller knowledge', [
+  [25, 'messages-forum.mts', 'One-to-one PMs and caller knowledge', [
     'list-A-conversations-without-marking', 'opening-requires-separate-confirmation', 'open-marks-only-the-selected-conversation-read',
     'list-observes-the-read-state-change', 'unconfirmed-send-makes-zero-requests', 'refused-form-proves-no-send',
     'one-send-returns-matching-acknowledgement', 'lost-response-leaves-send-unknown', 'restart-with-no-automatic-replay',

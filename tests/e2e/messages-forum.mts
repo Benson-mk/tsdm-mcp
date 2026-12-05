@@ -1,34 +1,40 @@
 import { randomBytes } from 'node:crypto';
+import type { ForumRoute } from './forum.mjs';
+
+type Message = { id: string; senderId: string; text: string; time: number };
+export type Conversation = { id: string; unread: boolean; messages: [Message, ...Message[]] };
+export type StoredMessage = { actor: string; peer: string; id: string };
 
 const token = () => randomBytes(16).toString('hex');
-const escape = (text) => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
-const peers = { '301': 'Fictional peer 301', '302': 'Fictional peer 302' };
-const ajax = (html) => `<?xml version="1.0"?><root><![CDATA[${html}]]></root>`;
+const escape = (text: string) => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+const peers: Partial<Record<string, string>> = { '301': 'Fictional peer 301', '302': 'Fictional peer 302' };
+const ajax = (html: string) => `<?xml version="1.0"?><root><![CDATA[${html}]]></root>`;
 const at = 1700000100;
 
 export function createMessageFixture(privacyMarker = `Fictional PM ${token()}`) {
   const drafts = { accepted: `Fictional PM ${token()} & one`, lost: `${privacyMarker} + two` };
-  const seed = (id, senderId) => ({ id, senderId, text: `Fictional PM ${token()}`, time: at });
-  const threads = {
+  const seed = (id: string, senderId: string): Message => ({ id, senderId, text: `Fictional PM ${token()}`, time: at });
+  const threads: { A: Record<'301' | '302', Conversation>; B: Record<'301', Conversation> } = {
     A: { '301': { id: '901', unread: true, messages: [seed('1001', '301')] },
       '302': { id: '902', unread: true, messages: [seed('1002', '302')] } },
     B: { '301': { id: '903', unread: true, messages: [seed('1003', '301')] } },
   };
   const privateValues = [...Object.values(drafts), ...Object.values(threads).flatMap((items) =>
     Object.values(items).flatMap(({ messages }) => messages.map(({ text }) => text)))];
-  const forms = new Map();
-  const sent = [];
+  const forms = new Map<string | null, { peer: string; formhash: string }>();
+  const sent: StoredMessage[] = [];
   let refuseNext = false;
   let loseNext = false;
 
-  async function handleRoute({ request, response, url, actor, uid, session, record, answer }) {
+  async function handleRoute({ request, response, url, actor, uid, session, record, answer }: ForumRoute) {
     const query = url.searchParams;
-    const conversations = threads[actor];
+    const conversations =
+      actor === 'A' || actor === 'B' ? threads[actor] : undefined;
     if (!conversations) return false;
     if (url.pathname === '/plugin.php' && query.get('id') === 'tsdmapp:api' && query.get('action') === 'pmlist') {
       record('pm-list');
       answer({ ok: 1, uid, closed: 0, pms: Object.entries(conversations).map(([peerId, thread]) => {
-        const latest = thread.messages.at(-1);
+        const latest = thread.messages[thread.messages.length - 1];
         return { type: 1, plid: thread.id, touid: peerId, tousername: peers[peerId], lastauthorid: latest.senderId,
           lastdateline: latest.time, new: Number(thread.unread), lastsummary_html: escape(latest.text) };
       }) });
@@ -36,7 +42,8 @@ export function createMessageFixture(privacyMarker = `Fictional PM ${token()}`) 
     }
     if (url.pathname !== '/home.php') return false;
     const peer = query.get('touid');
-    const thread = conversations[peer];
+    const peerConversations: Partial<Record<string, Conversation>> = conversations;
+    const thread = peer === null ? undefined : peerConversations[peer];
     if (query.get('mod') === 'space' && query.get('do') === 'pm') {
       if (query.get('subop') !== 'view') {
         record('native-pm-list');
@@ -44,7 +51,7 @@ export function createMessageFixture(privacyMarker = `Fictional PM ${token()}`) 
         answer('<html>Private list</html>');
         return true;
       }
-      if (!thread || request.method !== 'GET') return false;
+      if (peer === null || !thread || request.method !== 'GET') return false;
       const markedRead = thread.unread;
       thread.unread = false;
       record('pm-open', { peer, markedRead });
@@ -54,7 +61,7 @@ export function createMessageFixture(privacyMarker = `Fictional PM ${token()}`) 
           from: peers[senderId] ?? `Fictional account ${actor}`, dateline: time, message_html: escape(text) })) });
       return true;
     }
-    if (query.get('mod') !== 'spacecp' || query.get('ac') !== 'pm' || !thread) return false;
+    if (query.get('mod') !== 'spacecp' || query.get('ac') !== 'pm' || peer === null || !thread) return false;
     if (query.get('op') === 'showmsg' && request.method === 'GET') {
       if (refuseNext) {
         refuseNext = false;
@@ -79,14 +86,15 @@ export function createMessageFixture(privacyMarker = `Fictional PM ${token()}`) 
       forms.delete(session);
       const lost = loseNext;
       loseNext = false;
-      const draftMatches = fields.get('message') === (lost ? drafts.lost : drafts.accepted);
+      const draft = lost ? drafts.lost : drafts.accepted;
+      const draftMatches = fields.get('message') === draft;
       if (!proof || proof.peer !== peer || fields.get('touid') !== peer || fields.get('formhash') !== proof.formhash || !draftMatches) {
         record('pm-send', { peer, draftMatches, outcome: 'invalid' });
         answer({ ok: 0 }, 403);
         return true;
       }
       const id = String(2001 + sent.length);
-      thread.messages.push({ id, senderId: uid, text: fields.get('message'), time: at + sent.length + 1 });
+      thread.messages.push({ id, senderId: uid, text: draft, time: at + sent.length + 1 });
       sent.push({ actor, peer, id });
       record('pm-send', { peer, draftMatches, outcome: lost ? 'stored-response-lost' : 'acknowledged', id });
       if (lost) response.destroy();
