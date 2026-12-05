@@ -1,0 +1,21 @@
+# Run the v1 qualification replay
+
+From a clean checkout with Node 26, npm, Git and OpenSSL, run:
+
+```sh
+npm run qualify:v1
+```
+
+The command installs the lockfile with `npm ci`, checks the installed v0.1.2 SDK bundle and runs the candidate's stdio MCP against fictional HTTPS forums on loopback. No forum accounts or credentials are needed. npm needs access to the pinned dependencies or a populated cache. For an offline replay, set `npm_config_offline=true` and point `npm_config_cache` at that cache.
+
+To qualify the actual distribution, run `npm run qualify:v1 -- /absolute/path/to/tsdm-mcp-<version>.tgz` from the clean candidate checkout. This installs the tarball offline in an empty npm project, drives the installed `tsdm-mcp` launcher and records the archive SHA-256 in the report. CI uses this mode. See [CI and releases](releases.md) for packing and publication.
+
+Review `artifacts/v1-qualification.json` using the [evidence worksheet](v1-evidence-report.md). The report identifies the commit and tree, installed SDK, fixture and replay hashes, and fictional reset state. Each required case lists safe inputs, the fault point where applicable, expected and observed request order and counts, caller results, and the verdict. Replays record state through ordered forum observations and, where the fixture maintains a separate ledger, state snapshots. Cases that share a fixture retain their chronological order in the ticket evidence.
+
+The command starts from an unqualified report and exits nonzero for a dirty checkout, unavailable dependencies, missing or duplicate evidence, invalid observations or unsafe output. A static inventory requires every replay case, including both launch orders and both types of #18 balance overlap. The runner compares expected and observed evidence and checks that each replay supplies exactly its required cases. It also checks the release-critical interruption, shortfall, account ordering, payment and delivery observations across the replays. For credit contention, the fixture holds the first operation until the second requester observes SQLite lock contention through MCP progress. The process captures and discards raw child diagnostics. Private replay producers check their projection before writing it and retain a minimal failure envelope if unsafe values are detected. The report includes safe failure labels and keeps unavailable observations distinct from measured zero counts.
+
+The combined seller case uses one H1 session to buy attachment 511 on thread 84, then request delivery from exact post 841. The seller tool's acknowledgement, access and debit fields are separate from the delivery result. H1 compares the received byte count and SHA-256 with the controlled binary file. The report includes that comparison and the forum's payment ledger without the file bytes or signed download link.
+
+Two cases distinguish forum wire facts from SDK v0.1.2 observations. A paid thread can return a valid `thread_pay_succeed` response and lose the SDK’s own readback. The SDK then returns `uncertain`. Later verified access leaves the payment acknowledgement unknown and the debit unverified. A seller offer labeled `8 威望` in the fixture produces no typed amount or denomination in this SDK release. The tool reports `terms: "unestablished"`, `quote: null`, and zero payments.
+
+A qualified result covers only the reported candidate and fixtures. The worksheet and ticket replays link the supporting SDK evidence.
