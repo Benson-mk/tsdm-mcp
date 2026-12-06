@@ -53,6 +53,11 @@ See the [friendship tool contract and installed replay](docs/ticket-50-replay.md
 | `reply_to_thread` | Post an ordinary reply in the selected thread. |
 | `quote_forum_post` | Reply with a quote from the selected post. |
 | `edit_own_forum_post` | Edit an opening post or reply authored by the selected account. |
+| `review_forum_bounty` | Review a new bounty’s reward and costs, or an eligible best-answer reply. |
+| `confirm_forum_bounty` | Publish or award the reviewed bounty after explicit confirmation. |
+| `inspect_forum_bounty` | Read a bounty’s published reward and visible awarded reply. |
+
+See the [bounty tool contract and installed replay](docs/ticket-58-replay.md).
 
 Review and publish polls, vote on exact options, and inspect visible voters. See the [tool contract and installed replay](docs/ticket-57-replay.md).
 

@@ -15,6 +15,8 @@ const markerSchema = z.discriminatedUnion('kind', [
     z.object({ kind: z.literal('award-packet'), threadId: targetId, linkHash: z.string().regex(/^[a-f0-9]{64}$/) }),
     z.object({ kind: z.literal('paid-thread-purchase'), threadId: targetId, postId: observedId }),
     z.object({ kind: z.literal('seller-attachment'), threadId: targetId, attachmentId: targetId }),
+    z.object({ kind: z.literal('bounty-publish'), boardId: targetId }),
+    z.object({ kind: z.literal('bounty-award'), boardId: targetId, threadId: targetId, postId: targetId }),
 ]);
 export function privateDirectory(path) {
     if (!isAbsolute(path))
@@ -23,6 +25,33 @@ export function privateDirectory(path) {
     const directory = lstatSync(path);
     if (!directory.isDirectory() || directory.uid !== process.getuid?.() || (directory.mode & 0o077)) {
         throw new Error('The effect directory must be private and owned by the launching user.');
+    }
+}
+function bountyKey(marker) {
+    return marker.kind === 'bounty-publish' ? `publish:${marker.boardId}` : `award:${marker.threadId}`;
+}
+function openBountyRevisions(db) {
+    db.exec('CREATE TABLE IF NOT EXISTS bounty_revisions (target TEXT PRIMARY KEY, generation INTEGER NOT NULL)');
+}
+function recordAttempt(db, marker) {
+    const insert = () => db.prepare('INSERT INTO pending VALUES (1, ?)').run(JSON.stringify(marker));
+    if (marker.kind !== 'bounty-publish' && marker.kind !== 'bounty-award') {
+        insert();
+        return;
+    }
+    const key = bountyKey(marker);
+    openBountyRevisions(db);
+    db.exec('BEGIN IMMEDIATE');
+    try {
+        insert();
+        db.prepare(`INSERT INTO bounty_revisions VALUES (?, 1)
+      ON CONFLICT(target) DO UPDATE SET generation = generation + 1`).run(key);
+        db.exec('COMMIT');
+    }
+    catch (error) {
+        if (db.isTransaction)
+            db.exec('ROLLBACK');
+        throw error;
     }
 }
 function openPending(path) {
@@ -108,11 +137,17 @@ export function createCreditEffectCoordinator({ origin, effectDir }) {
                                         throw new Error('Credit effect was already dispatched.');
                                     kind = marker.kind;
                                     // The committed marker outlives the lock and always precedes possible dispatch.
-                                    slot.prepare('INSERT INTO pending VALUES (1, ?)').run(JSON.stringify(marker));
+                                    recordAttempt(slot, marker);
                                     dispatched = true;
                                 }
                                 return options.transport.request(url, request);
                             } };
+                    },
+                    bountyRevision(marker) {
+                        openBountyRevisions(slot);
+                        const current = slot.prepare('SELECT CAST(generation AS TEXT) AS generation FROM bounty_revisions WHERE target = ?')
+                            .get(bountyKey(marker));
+                        return typeof current?.generation === 'string' ? current.generation : '0';
                     },
                     get dispatched() { return dispatched; },
                     settle() {

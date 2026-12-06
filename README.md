@@ -53,6 +53,11 @@ TSDM MCP 让支持 MCP 的客户端或 AI 助手使用你授权的账号访问�
 | `reply_to_thread` | 在指定主题下发表普通回复。 |
 | `quote_forum_post` | 引用指定楼层并发表回复。 |
 | `edit_own_forum_post` | 编辑当前账号发布的主题首帖或回复。 |
+| `review_forum_bounty` | 核对新悬赏的金额与费用，或核对可选为最佳答案的回复。 |
+| `confirm_forum_bounty` | 明确确认后发布悬赏或选定最佳答案。 |
+| `inspect_forum_bounty` | 查询已发布的悬赏金额及可见的最佳答案。 |
+
+详见[悬赏工具接口及安装包验证](docs/ticket-58-replay.md)。
 
 投票工具支持审核并发布投票主题、投票和查看可见的投票人。参见[工具契约与回放](docs/ticket-57-replay.md)。
 
