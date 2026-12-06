@@ -8,7 +8,9 @@ import { registerCheckInTools } from './check-in-tools.mjs';
 import { loadConfiguration } from './config.mjs';
 import { createCreditEffectCoordinator } from './credit-effects.mjs';
 import { registerDiscoveryViewTools } from './discovery-view-tools.mjs';
+import { registerContactTools } from './contacts-tools.mjs';
 import { registerDiscoveryTools } from './discovery-tools.mjs';
+import { registerFriendshipTools } from './friendship-tools.mjs';
 import { registerFavoriteTools } from './favorites-tools.mjs';
 import { createAccountAccess } from './forum-session.mjs';
 import { registerSellerAttachmentTools } from './seller-attachment-tools.mjs';
@@ -28,6 +30,8 @@ try {
   registerAccountTools(server, accountAccess);
   registerDiscoveryTools(server, accountAccess);
   registerDiscoveryViewTools(server, accountAccess);
+  registerContactTools(server, accountAccess);
+  registerFriendshipTools(server, accountAccess, { origin, effectDir: process.env.TSDM_EFFECT_DIR });
   registerFavoriteTools(server, accountAccess);
   registerProfileTools(server, accountAccess);
   registerReplyTools(server, accountAccess);

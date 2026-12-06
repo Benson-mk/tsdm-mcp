@@ -32,7 +32,7 @@ export interface CreditEffectGuard {
   settle(): void;
 }
 
-function privateDirectory(path: string) {
+export function privateDirectory(path: string) {
   if (!isAbsolute(path)) throw new Error('An absolute effect directory is required.');
   mkdirSync(path, { recursive: true, mode: 0o700 });
   const directory = lstatSync(path);
@@ -52,7 +52,8 @@ function openPending(path: string) {
   }
 }
 
-async function lockAccount(db: DatabaseSync, { signal, _meta, sendNotification }: CreditRequest) {
+export async function lockAccount(db: DatabaseSync, { signal, _meta, sendNotification }: CreditRequest,
+  progressMessage = 'Waiting for account credit coordination') {
   const progressToken = _meta?.progressToken;
   let notified = false;
   while (!signal?.aborted) {
@@ -64,7 +65,7 @@ async function lockAccount(db: DatabaseSync, { signal, _meta, sendNotification }
       if (progressToken !== undefined && !notified) {
         notified = true;
         void sendNotification({ method: 'notifications/progress', params: {
-          progressToken, progress: 0, message: 'Waiting for account credit coordination',
+          progressToken, progress: 0, message: progressMessage,
         } }).catch(() => {});
       }
       await wait(30, undefined, { signal });

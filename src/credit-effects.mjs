@@ -16,7 +16,7 @@ const markerSchema = z.discriminatedUnion('kind', [
     z.object({ kind: z.literal('paid-thread-purchase'), threadId: targetId, postId: observedId }),
     z.object({ kind: z.literal('seller-attachment'), threadId: targetId, attachmentId: targetId }),
 ]);
-function privateDirectory(path) {
+export function privateDirectory(path) {
     if (!isAbsolute(path))
         throw new Error('An absolute effect directory is required.');
     mkdirSync(path, { recursive: true, mode: 0o700 });
@@ -36,7 +36,7 @@ function openPending(path) {
         throw error;
     }
 }
-async function lockAccount(db, { signal, _meta, sendNotification }) {
+export async function lockAccount(db, { signal, _meta, sendNotification }, progressMessage = 'Waiting for account credit coordination') {
     const progressToken = _meta?.progressToken;
     let notified = false;
     while (!signal?.aborted) {
@@ -50,7 +50,7 @@ async function lockAccount(db, { signal, _meta, sendNotification }) {
             if (progressToken !== undefined && !notified) {
                 notified = true;
                 void sendNotification({ method: 'notifications/progress', params: {
-                        progressToken, progress: 0, message: 'Waiting for account credit coordination',
+                        progressToken, progress: 0, message: progressMessage,
                     } }).catch(() => { });
             }
             await wait(30, undefined, { signal });

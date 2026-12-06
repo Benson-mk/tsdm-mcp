@@ -29,6 +29,20 @@ See the [discovery tool contract and installed replay](docs/ticket-55-replay.md)
 | `list_forum_favorites` | List a page of saved boards or threads. |
 | `inspect_forum_favorite` | Check whether a specific board or thread is saved. |
 
+### Friends and mentions
+
+| Tool | What it does |
+| --- | --- |
+| `list_forum_friends` | Page through visible friends and offered friend groups. |
+| `list_mention_suggestions` | Load mention suggestions for the selected account. |
+| `search_mention_members` | Find a mention candidate by exact username or UID. |
+| `list_incoming_friend_requests` | Find incoming requests in the selected account’s unread notices. |
+| `review_friend_request` | Review the exact member, group, note and any cost disclosed by the forum. |
+| `send_friend_request` | Send the reviewed request after explicit confirmation. |
+| `approve_friend_request` | Approve the reviewed incoming request after explicit confirmation. |
+
+See the [friendship tool contract and installed replay](docs/ticket-50-replay.md).
+
 ### Posting and replies
 
 | Tool | What it does |

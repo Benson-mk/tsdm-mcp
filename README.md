@@ -29,6 +29,20 @@ TSDM MCP 让支持 MCP 的客户端或 AI 助手使用你授权的账号访问�
 | `list_forum_favorites` | 分页查看已收藏的版块或主题。 |
 | `inspect_forum_favorite` | 确认指定版块或主题是否已收藏。 |
 
+### 好友与提及
+
+| 工具 | 用途 |
+| --- | --- |
+| `list_forum_friends` | 按页或按分组查看当前账号可见的好友。 |
+| `list_mention_suggestions` | 查看当前账号的提及建议。 |
+| `search_mention_members` | 按精确用户名或 UID 搜索提及对象。 |
+| `list_incoming_friend_requests` | 从当前账号的未读提醒中查找收到的好友请求。 |
+| `review_friend_request` | 核对指定会员、分组、留言及论坛显示的费用。 |
+| `send_friend_request` | 明确确认后，向已核对的会员发出好友请求。 |
+| `approve_friend_request` | 明确确认后，接受当前账号收到的指定好友请求。 |
+
+确认时提交本客户端收到的审核凭证和原始选项。参见[好友工具与回放](docs/ticket-50-replay.md)。
+
 ### 发帖与回复
 
 | 工具 | 用途 |
