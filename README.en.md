@@ -54,6 +54,8 @@ See the [friendship tool contract and installed replay](docs/ticket-50-replay.md
 | `quote_forum_post` | Reply with a quote from the selected post. |
 | `edit_own_forum_post` | Edit an opening post or reply authored by the selected account. |
 
+Review and publish polls, vote on exact options, and inspect visible voters. See the [tool contract and installed replay](docs/ticket-57-replay.md).
+
 ### Notices and private messages
 
 | Tool | What it does |

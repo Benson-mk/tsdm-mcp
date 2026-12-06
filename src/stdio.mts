@@ -21,6 +21,7 @@ import { registerPacketTools } from './packet-tools.mjs';
 import { registerMemberActivityTools } from './member-activity-tools.mjs';
 import { registerMessageTools } from './message-tools.mjs';
 import { registerProfileTools } from './profile-tools.mjs';
+import { registerPollTools } from './poll-tools.mjs';
 import { registerPurchaseTools } from './purchase-tools.mjs';
 import packageMetadata from '../package.json' with { type: 'json' };
 
@@ -41,6 +42,7 @@ try {
   registerReplyTools(server, accountAccess);
   registerNoticeTools(server, accountAccess);
   registerAuthoringTools(server, accountAccess);
+  registerPollTools(server, accountAccess, { origin, effectDir: process.env.TSDM_EFFECT_DIR });
   const withCreditEffect = createCreditEffectCoordinator({ origin, effectDir: process.env.TSDM_EFFECT_DIR });
   registerCheckInTools(server, accountAccess, withCreditEffect);
   registerPacketTools(server, accountAccess, withCreditEffect);
