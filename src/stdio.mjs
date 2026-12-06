@@ -15,6 +15,7 @@ import { registerReplyTools } from './reply-tools.mjs';
 import { registerNoticeTools } from './notice-tools.mjs';
 import { registerPacketTools } from './packet-tools.mjs';
 import { registerMessageTools } from './message-tools.mjs';
+import { registerProfileTools } from './profile-tools.mjs';
 import { registerPurchaseTools } from './purchase-tools.mjs';
 import packageMetadata from '../package.json' with { type: 'json' };
 try {
@@ -25,6 +26,7 @@ try {
     registerAccountTools(server, accountAccess);
     registerDiscoveryTools(server, accountAccess);
     registerFavoriteTools(server, accountAccess);
+    registerProfileTools(server, accountAccess);
     registerReplyTools(server, accountAccess);
     registerNoticeTools(server, accountAccess);
     registerAuthoringTools(server, accountAccess);
