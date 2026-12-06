@@ -19,6 +19,7 @@ import { createAccountAccess } from './forum-session.mjs';
 import { registerSellerAttachmentTools } from './seller-attachment-tools.mjs';
 import { createReadHandoffs } from './read-handoff.mjs';
 import { registerReplyTools } from './reply-tools.mjs';
+import { registerHistoryTools } from './history-tools.mjs';
 import { registerNoticeTools } from './notice-tools.mjs';
 import { registerOnlineMemberTools } from './online-member-tools.mjs';
 import { registerPacketPublicationTools } from './packet-publication-tools.mjs';
@@ -47,6 +48,7 @@ try {
   registerOnlineMemberTools(server, accountAccess);
   registerReplyTools(server, accountAccess);
   registerNoticeTools(server, accountAccess, handoffRead);
+  registerHistoryTools(server, accountAccess);
   registerAuthoringTools(server, accountAccess);
   registerActivityTools(server, accountAccess, { origin, effectDir: process.env.TSDM_EFFECT_DIR });
   registerPollTools(server, accountAccess, { origin, effectDir: process.env.TSDM_EFFECT_DIR });
