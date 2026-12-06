@@ -3,6 +3,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { createNoticeClient, type UnreadNoticePoll } from 'tsdm-sdk';
 import { z } from 'zod';
 import { forumRedirectStatuses } from './forum-session.mjs';
+import type { ReadHandoffs } from './read-handoff.mjs';
 import type { VerifiedAccountAccess } from './send-evidence.mjs';
 
 const accountInput = z.string().optional().describe('Select an account returned by list_approved_accounts.');
@@ -17,7 +18,7 @@ function reply(data: Record<string, unknown> & { status: string }): CallToolResu
     ...(!['ok', 'cleared'].includes(data.status) && { isError: true }) };
 }
 
-export function registerNoticeTools(server: McpServer, accountAccess: VerifiedAccountAccess) {
+export function registerNoticeTools(server: McpServer, accountAccess: VerifiedAccountAccess, handoffRead: ReadHandoffs) {
   server.registerTool('scan_unread_notices', {
     description: 'Read unread notices for the selected account without marking any read. Keep nextSince in the requesting harness.',
     annotations: { readOnlyHint: true, openWorldHint: true },
@@ -25,20 +26,22 @@ export function registerNoticeTools(server: McpServer, accountAccess: VerifiedAc
       account: accountInput,
       since: z.int().nonnegative().default(0).describe('Inclusive Unix time in seconds. Use the last nextSince for this account.'),
       maxPages: maxPagesInput,
+      challengeHandoff: z.boolean().optional().describe('Offer a browser handoff to a participating harness after a qualified challenge.'),
     },
-  }, async ({ account, since, maxPages }) => reply(await accountAccess.withVerifiedAccount(account, async (options, uid) => {
-    const notices = createNoticeClient({ ...options, transport: {
-      async request(url, request) {
-        const response = await options.transport.request(url, request);
-        return forumRedirectStatuses.has(response.status) ? { ...response, redirect: 'opaque' } : response;
-      },
-    } });
-    const poll = await notices.pollUnreadNotices({ since, maxPages, coverage: 'account' });
-    const rows = poll.rows.map(({ id, dateline, type, authorId, body, postDestinations }) =>
-      ({ id, dateline, type, authorId, body, postDestinations }));
-    return { status: poll.window === 'unknown' ? 'scan_unavailable' : 'ok', account, uid, rows, ...scope(poll),
-      ...(poll.diagnostics && { diagnostics: poll.diagnostics }) };
-  })));
+  }, async ({ account, since, maxPages, challengeHandoff }) => reply(await accountAccess.withVerifiedAccount(account,
+    (verified, uid, _reportWrongAccount, capture) => handoffRead(challengeHandoff, verified, capture, async (options, resumePolicy) => {
+      const notices = createNoticeClient({ ...options, transport: {
+        async request(url, request) {
+          const response = await options.transport.request(url, request);
+          return forumRedirectStatuses.has(response.status) ? { ...response, redirect: 'opaque' } : response;
+        },
+      } });
+      const poll = await notices.pollUnreadNotices({ since, maxPages, coverage: 'account', policy: resumePolicy });
+      const rows = poll.rows.map(({ id, dateline, type, authorId, body, postDestinations }) =>
+        ({ id, dateline, type, authorId, body, postDestinations }));
+      return { status: poll.window === 'unknown' ? 'scan_unavailable' : 'ok', account, uid, rows, ...scope(poll),
+        ...(poll.diagnostics && { diagnostics: poll.diagnostics }) };
+    }))));
 
   server.registerTool('mark_unread_notices_read', {
     description: 'After explicit user confirmation, mark all unread notices for the selected account, including older notices outside a previous scan window.',

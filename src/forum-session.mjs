@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { CookieJar } from 'tough-cookie';
 import { createAccountClient } from 'tsdm-sdk';
 import { createForumRateLimit } from './forum-rate-limit.mjs';
@@ -56,7 +56,13 @@ function createSession(origin, memberId, rateLimit, cookies = new CookieJar()) {
             };
         },
     };
+    async function cookieFingerprint() {
+        const stored = await cookies.serialize();
+        const records = (stored?.cookies ?? []).map(({ key, value, domain, path }) => JSON.stringify([key, value, domain, path])).sort();
+        return createHash('sha256').update(JSON.stringify(records)).digest('hex');
+    }
     return {
+        cookieFingerprint,
         account: createAccountClient({ origin, session: () => continuity, transport }),
         options: { origin, session: () => owner, transport },
     };
@@ -66,6 +72,11 @@ export function createAccountAccess({ origin, accounts, signInDir, readDefaultPu
             name, credentials, rateLimit: createForumRateLimit(), pending: Promise.resolve(),
             session: undefined, loginAwaitingVerification: false, attention: undefined,
         }]));
+    function enqueue(state, run) {
+        const operation = state.pending.then(run);
+        state.pending = operation.then(() => undefined, () => undefined);
+        return operation;
+    }
     function runForApproved(account, run) {
         if (account === undefined)
             return { status: 'account_required' };
@@ -73,9 +84,7 @@ export function createAccountAccess({ origin, accounts, signInDir, readDefaultPu
         if (!state)
             return { status: 'account_not_approved' };
         // Keep the jar and recovery state ordered for this account in this process.
-        const operation = state.pending.then(() => run(state));
-        state.pending = operation.then(() => undefined, () => undefined);
-        return operation;
+        return enqueue(state, () => run(state));
     }
     const configuredOrigin = () => {
         if (origin === undefined)
@@ -204,6 +213,32 @@ export function createAccountAccess({ origin, accounts, signInDir, readDefaultPu
             return attentionResult(state, attention, 'wrong_account');
         return cooldown(state) ?? attentionResult(state, attention, 'identity_unverified');
     }
+    async function captureOriginalRead(state, session) {
+        const fingerprint = await session.cookieFingerprint();
+        return (current, read) => enqueue(state, async () => {
+            const block = (reason) => ({ kind: 'blocked', reason });
+            if (!current())
+                return block('expired_or_cancelled');
+            if (state.session !== session || state.attention || state.loginAwaitingVerification ||
+                await session.cookieFingerprint() !== fingerprint)
+                return block('session_changed');
+            if (!current())
+                return block('expired_or_cancelled');
+            // Probe this jar only. The ordinary verification flow can adopt or create a login.
+            const identity = await session.account.readIdentity();
+            if (!current())
+                return block('expired_or_cancelled');
+            if (await session.cookieFingerprint() !== fingerprint)
+                return block('session_changed');
+            if (identity.kind !== 'member')
+                return block('identity_unverified');
+            if (identity.id !== state.credentials.uid)
+                return block('account_mismatch');
+            if (!current())
+                return block('expired_or_cancelled');
+            return { kind: 'read', result: await read() };
+        });
+    }
     return {
         list() {
             return Array.from(accounts, ([account, { uid }]) => ({ account, uid }));
@@ -218,9 +253,10 @@ export function createAccountAccess({ origin, accounts, signInDir, readDefaultPu
                 if (result.status !== 'verified') {
                     return { ...result, dispatch: 'not_dispatched' };
                 }
-                if (!state.session)
+                const session = state.session;
+                if (!session)
                     throw new Error('Verified identity requires a forum session.');
-                return run(state.session.options, state.credentials.uid, () => wrongAccount(state));
+                return run(session.options, state.credentials.uid, () => wrongAccount(state), () => captureOriginalRead(state, session));
             });
         },
     };

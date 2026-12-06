@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { CookieJar } from 'tough-cookie';
 import { createAccountClient, type AccountRequest, type HostResponse, type ReplyRequest } from 'tsdm-sdk';
 import { createForumRateLimit } from './forum-rate-limit.mjs';
@@ -60,13 +60,24 @@ function createSession(origin: string, memberId: string, rateLimit: Cooldown, co
       };
     },
   };
+  async function cookieFingerprint() {
+    const stored = await cookies.serialize();
+    const records = (stored?.cookies ?? []).map(({ key, value, domain, path }) => JSON.stringify([key, value, domain, path])).sort();
+    return createHash('sha256').update(JSON.stringify(records)).digest('hex');
+  }
   return {
+    cookieFingerprint,
     account: createAccountClient({ origin, session: () => continuity, transport }),
     options: { origin, session: () => owner, transport },
   };
 }
 
 type Session = ReturnType<typeof createSession>;
+export type ForumSessionOptions = Session['options'];
+type ResumeBlock = 'session_changed' | 'identity_unverified' | 'account_mismatch' | 'expired_or_cancelled';
+type ResumeResult<Result> = { kind: 'blocked'; reason: ResumeBlock } | { kind: 'read'; result: Result };
+export type ResumeOriginalRead = <Result>(current: () => boolean, read: () => Promise<Result>) => Promise<ResumeResult<Result>>;
+export type CaptureOriginalRead = () => Promise<ResumeOriginalRead>;
 type AttentionStatus = 'sign_in_required' | 'wrong_account' | 'session_import_invalid' | 'identity_unverified';
 type Attention = { status: AttentionStatus; handoff?: SignInHandoff; imported?: Session };
 type AccountState = {
@@ -90,14 +101,18 @@ export function createAccountAccess({ origin, accounts, signInDir, readDefaultPu
     session: undefined, loginAwaitingVerification: false, attention: undefined,
   }]));
 
+  function enqueue<Result>(state: AccountState, run: () => Promise<Result>) {
+    const operation = state.pending.then(run);
+    state.pending = operation.then(() => undefined, () => undefined);
+    return operation;
+  }
+
   function runForApproved<Result>(account: string | undefined, run: (state: AccountState) => Promise<Result>): SelectionFailure | Promise<Result> {
     if (account === undefined) return { status: 'account_required' };
     const state = stateByAccount.get(account);
     if (!state) return { status: 'account_not_approved' };
     // Keep the jar and recovery state ordered for this account in this process.
-    const operation = state.pending.then(() => run(state));
-    state.pending = operation.then(() => undefined, () => undefined);
-    return operation;
+    return enqueue(state, () => run(state));
   }
 
   const configuredOrigin = () => {
@@ -221,6 +236,25 @@ export function createAccountAccess({ origin, accounts, signInDir, readDefaultPu
     return cooldown(state) ?? attentionResult(state, attention, 'identity_unverified');
   }
 
+  async function captureOriginalRead(state: AccountState, session: Session): Promise<ResumeOriginalRead> {
+    const fingerprint = await session.cookieFingerprint();
+    return <Result,>(current: () => boolean, read: () => Promise<Result>) => enqueue(state, async (): Promise<ResumeResult<Result>> => {
+      const block = (reason: ResumeBlock): ResumeResult<Result> => ({ kind: 'blocked', reason });
+      if (!current()) return block('expired_or_cancelled');
+      if (state.session !== session || state.attention || state.loginAwaitingVerification ||
+          await session.cookieFingerprint() !== fingerprint) return block('session_changed');
+      if (!current()) return block('expired_or_cancelled');
+      // Probe this jar only. The ordinary verification flow can adopt or create a login.
+      const identity = await session.account.readIdentity();
+      if (!current()) return block('expired_or_cancelled');
+      if (await session.cookieFingerprint() !== fingerprint) return block('session_changed');
+      if (identity.kind !== 'member') return block('identity_unverified');
+      if (identity.id !== state.credentials.uid) return block('account_mismatch');
+      if (!current()) return block('expired_or_cancelled');
+      return { kind: 'read', result: await read() };
+    });
+  }
+
   return {
     list() {
       return Array.from(accounts, ([account, { uid }]) => ({ account, uid }));
@@ -231,15 +265,16 @@ export function createAccountAccess({ origin, accounts, signInDir, readDefaultPu
     },
     withVerifiedAccount<Result>(
       account: string | undefined,
-      run: (options: Session['options'], uid: string, reportWrongAccount: () => Promise<VerificationFailure>) => Result,
+      run: (options: ForumSessionOptions, uid: string, reportWrongAccount: () => Promise<VerificationFailure>, capture: CaptureOriginalRead) => Result,
     ) {
       return runForApproved(account, async (state) => {
         const result = await verifyOrdinary(state, false);
         if (result.status !== 'verified') {
           return { ...result, dispatch: 'not_dispatched' as const };
         }
-        if (!state.session) throw new Error('Verified identity requires a forum session.');
-        return run(state.session.options, state.credentials.uid, () => wrongAccount(state));
+        const session = state.session;
+        if (!session) throw new Error('Verified identity requires a forum session.');
+        return run(session.options, state.credentials.uid, () => wrongAccount(state), () => captureOriginalRead(state, session));
       });
     },
   };

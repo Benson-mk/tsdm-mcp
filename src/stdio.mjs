@@ -17,6 +17,7 @@ import { registerFriendshipTools } from './friendship-tools.mjs';
 import { registerFavoriteTools } from './favorites-tools.mjs';
 import { createAccountAccess } from './forum-session.mjs';
 import { registerSellerAttachmentTools } from './seller-attachment-tools.mjs';
+import { createReadHandoffs } from './read-handoff.mjs';
 import { registerReplyTools } from './reply-tools.mjs';
 import { registerNoticeTools } from './notice-tools.mjs';
 import { registerOnlineMemberTools } from './online-member-tools.mjs';
@@ -32,8 +33,9 @@ try {
     const { name, version } = packageMetadata;
     const server = new McpServer({ name, version });
     const accountAccess = createAccountAccess({ origin, accounts, signInDir, readDefaultPurchaseCap });
+    const handoffRead = createReadHandoffs(server);
     registerAccountTools(server, accountAccess);
-    registerDiscoveryTools(server, accountAccess);
+    registerDiscoveryTools(server, accountAccess, handoffRead);
     registerDiscoveryViewTools(server, accountAccess);
     registerMemberActivityTools(server, accountAccess);
     registerContactTools(server, accountAccess);
@@ -42,7 +44,7 @@ try {
     registerProfileTools(server, accountAccess);
     registerOnlineMemberTools(server, accountAccess);
     registerReplyTools(server, accountAccess);
-    registerNoticeTools(server, accountAccess);
+    registerNoticeTools(server, accountAccess, handoffRead);
     registerAuthoringTools(server, accountAccess);
     registerActivityTools(server, accountAccess, { origin, effectDir: process.env.TSDM_EFFECT_DIR });
     registerPollTools(server, accountAccess, { origin, effectDir: process.env.TSDM_EFFECT_DIR });

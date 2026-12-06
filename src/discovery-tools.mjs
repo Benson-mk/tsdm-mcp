@@ -140,10 +140,10 @@ function searchView({ count, rows, searchId, sourceURL, nextURL, pages }, accoun
         position: { account, uid, searchId, sourceURL, pages, nextURL },
     };
 }
-export function registerDiscoveryTools(server, accountAccess) {
+export function registerDiscoveryTools(server, accountAccess, handoffRead) {
     const searchProof = createPositionProof();
-    async function read(account, invoke, filtered) {
-        const result = await accountAccess.withVerifiedAccount(account, async (options, uid, reportWrongAccount) => {
+    async function read(account, invoke, filtered, challengeHandoff) {
+        const result = await accountAccess.withVerifiedAccount(account, async (verified, uid, reportWrongAccount, capture) => handoffRead(challengeHandoff, verified, capture, async (options) => {
             const response = await invoke(forumClient(options), uid, options.origin);
             const viewer = 'account' in response ? response.account : undefined;
             if (viewer?.kind === 'member' && viewer.id !== uid)
@@ -172,19 +172,19 @@ export function registerDiscoveryTools(server, accountAccess) {
             }
             const diagnostics = 'diagnostics' in response ? response.diagnostics : undefined;
             return { status: response.kind, ...base, ...(diagnostics && { diagnostics }) };
-        });
+        }));
         return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result,
             ...(result.status !== 'ok' && { isError: true }) };
     }
-    const pageInput = { account: accountInput, url: urlInput };
+    const pageInput = { account: accountInput, url: urlInput, challengeHandoff: z.boolean().optional().describe('Offer a browser handoff to a participating harness after a qualified challenge.') };
     server.registerTool('read_forum_board', {
         description: 'Browse a board or follow a returned board page with the selected account.',
         annotations: readOnly, inputSchema: pageInput,
-    }, ({ account, url }) => read(account, (client, _uid, origin) => client.readBoard(URL.parse(url, origin)?.href ?? url)));
+    }, ({ account, url, challengeHandoff }) => read(account, (client, _uid, origin) => client.readBoard(URL.parse(url, origin)?.href ?? url), undefined, challengeHandoff));
     server.registerTool('read_forum_thread', {
         description: 'Read a thread page or open an exact post permalink with the selected account.',
         annotations: readOnly, inputSchema: pageInput,
-    }, ({ account, url }) => read(account, (client, _uid, origin) => client.readThread(URL.parse(url, origin)?.href ?? url)));
+    }, ({ account, url, challengeHandoff }) => read(account, (client, _uid, origin) => client.readThread(URL.parse(url, origin)?.href ?? url), undefined, challengeHandoff));
     server.registerTool('search_forum', {
         description: 'Start a new discussion search. Starting can consume forum quota or credits.',
         annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },

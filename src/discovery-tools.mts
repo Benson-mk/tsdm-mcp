@@ -4,6 +4,7 @@ import { createForumClient, type Board, type BoardReadResult, type ContentNode, 
   type PostClientOptions, type SearchPage, type SearchQuery, type SearchResult, type Thread, type ThreadReadResult } from 'tsdm-sdk';
 import { z } from 'zod';
 import { forumRedirectStatuses } from './forum-session.mjs';
+import type { ReadHandoffs } from './read-handoff.mjs';
 import { createPositionProof, positionProofInput } from './position-proof.mjs';
 import type { AccountBlock, VerifiedAccountAccess } from './send-evidence.mjs';
 
@@ -153,12 +154,12 @@ function searchView({ count, rows, searchId, sourceURL, nextURL, pages }: Search
   };
 }
 
-export function registerDiscoveryTools(server: McpServer, accountAccess: VerifiedAccountAccess) {
+export function registerDiscoveryTools(server: McpServer, accountAccess: VerifiedAccountAccess, handoffRead: ReadHandoffs) {
   const searchProof = createPositionProof();
   async function read(account: string | undefined,
     invoke: (client: ForumClient, uid: string, origin: string) => DiscoveryResult | Promise<DiscoveryResult>,
-    filtered?: { query: SearchQuery; fullText?: boolean | null }): Promise<CallToolResult> {
-    const result = await accountAccess.withVerifiedAccount(account, async (options, uid, reportWrongAccount): Promise<AccountBlock> => {
+    filtered?: { query: SearchQuery; fullText?: boolean | null }, challengeHandoff?: boolean): Promise<CallToolResult> {
+    const result = await accountAccess.withVerifiedAccount(account, async (verified, uid, reportWrongAccount, capture) => handoffRead(challengeHandoff, verified, capture, async (options): Promise<AccountBlock> => {
       const response = await invoke(forumClient(options), uid, options.origin);
       const viewer = 'account' in response ? response.account : undefined;
       if (viewer?.kind === 'member' && viewer.id !== uid) return { ...await reportWrongAccount(), uid };
@@ -182,20 +183,20 @@ export function registerDiscoveryTools(server: McpServer, accountAccess: Verifie
       }
       const diagnostics = 'diagnostics' in response ? response.diagnostics : undefined;
       return { status: response.kind, ...base, ...(diagnostics && { diagnostics }) };
-    });
+    }));
     return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result,
       ...(result.status !== 'ok' && { isError: true }) };
   }
 
-  const pageInput = { account: accountInput, url: urlInput };
+  const pageInput = { account: accountInput, url: urlInput, challengeHandoff: z.boolean().optional().describe('Offer a browser handoff to a participating harness after a qualified challenge.') };
   server.registerTool('read_forum_board', {
     description: 'Browse a board or follow a returned board page with the selected account.',
     annotations: readOnly, inputSchema: pageInput,
-  }, ({ account, url }) => read(account, (client, _uid, origin) => client.readBoard(URL.parse(url, origin)?.href ?? url)));
+  }, ({ account, url, challengeHandoff }) => read(account, (client, _uid, origin) => client.readBoard(URL.parse(url, origin)?.href ?? url), undefined, challengeHandoff));
   server.registerTool('read_forum_thread', {
     description: 'Read a thread page or open an exact post permalink with the selected account.',
     annotations: readOnly, inputSchema: pageInput,
-  }, ({ account, url }) => read(account, (client, _uid, origin) => client.readThread(URL.parse(url, origin)?.href ?? url)));
+  }, ({ account, url, challengeHandoff }) => read(account, (client, _uid, origin) => client.readThread(URL.parse(url, origin)?.href ?? url), undefined, challengeHandoff));
   server.registerTool('search_forum', {
     description: 'Start a new discussion search. Starting can consume forum quota or credits.',
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
