@@ -16,6 +16,10 @@ For account actions, select an approved account alias such as `A`. Use these too
 | `read_forum_thread` | Read a thread page or open an exact post permalink. |
 | `search_forum` | Start a keyword search. A new search may consume forum search quota or credits. |
 | `continue_forum_search` | Continue through existing results with the same account. |
+| `read_forum_discovery` | Explore the homepage, guides, tags, rankings, statistics and trends. |
+| `continue_forum_guide` | Open the next page of a guide using its returned position and the same account. |
+
+See the [discovery tool contract and installed replay](docs/ticket-55-replay.md).
 
 ### Favorites
 
