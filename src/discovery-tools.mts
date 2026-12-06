@@ -3,6 +3,7 @@ import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { createForumClient, type Board, type BoardReadResult, type ContentNode, type ForumClient,
   type PostClientOptions, type SearchPage, type SearchQuery, type SearchResult, type Thread, type ThreadReadResult } from 'tsdm-sdk';
 import { z } from 'zod';
+import { forumRedirectStatuses } from './forum-session.mjs';
 import { createPositionProof, positionProofInput } from './position-proof.mjs';
 import type { AccountBlock, VerifiedAccountAccess } from './send-evidence.mjs';
 
@@ -45,7 +46,6 @@ const filteredPositionFields = z.strictObject({
 const filteredPositionInput = filteredPositionFields.extend({ proof: positionProofInput });
 const invalidSearchPosition = { kind: 'invalid_search_position' } as const;
 const readOnly = { readOnlyHint: true, openWorldHint: true };
-const redirectStatuses = new Set([301, 302, 303, 307, 308]);
 const searchResultKeys = new Set(['mod', 'searchid', 'orderby', 'ascdesc', 'searchsubmit', 'page', 'tsdmapp', 'nodoc', 'tsdmpreview', 'tsdmv']);
 
 function followReadRedirect(source: URL, location?: string) {
@@ -80,12 +80,17 @@ export function forumClient({ origin, session, transport }: PostClientOptions) {
       if (!verifiedSession) throw new Error('Forum read requires a verified session.');
       const request = { method: 'GET', fresh: true, session: verifiedSession } as const;
       const response = await transport.request(url, request);
-      if (!redirectStatuses.has(response.status)) return response;
+      if (!forumRedirectStatuses.has(response.status)) return response;
 
       const destination = followReadRedirect(new URL(url), response.location);
       if (!destination) return { ...response, body: '', redirect: 'opaque' };
       const landed = await transport.request(destination.href, request);
-      return { ...landed, redirect: redirectStatuses.has(landed.status) ? 'opaque' : 'followed' };
+      // Fetch strips fragments from response URLs. Restore only the fragment from the approved Location
+      // for this exact landing, so the SDK can bind a failed read to the requested post.
+      const landedURL = landed.redirect === 'none' && destination.hash && landed.url === destination.href.split('#', 1)[0]
+        ? destination.href : landed.url;
+      const redirect = landed.redirect === 'opaque' || forumRedirectStatuses.has(landed.status) ? 'opaque' : 'followed';
+      return { ...landed, url: landedURL, redirect };
     },
   } });
 }
@@ -175,7 +180,8 @@ export function registerDiscoveryTools(server: McpServer, accountAccess: Verifie
         return { status: 'ok', ...base, search: { ...search, fullText: response.fullText,
           position: { ...fields, proof: searchProof.sign(fields) } } };
       }
-      return { status: response.kind, ...base };
+      const diagnostics = 'diagnostics' in response ? response.diagnostics : undefined;
+      return { status: response.kind, ...base, ...(diagnostics && { diagnostics }) };
     });
     return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result,
       ...(result.status !== 'ok' && { isError: true }) };

@@ -1,5 +1,6 @@
 import { createNoticeClient } from 'tsdm-sdk';
 import { z } from 'zod';
+import { forumRedirectStatuses } from './forum-session.mjs';
 const accountInput = z.string().optional().describe('Select an account returned by list_approved_accounts.');
 const maxPagesInput = z.int().positive().optional().describe('Maximum number of forum pages to read. Defaults to ten.');
 function scope({ window, accountCoverage, stop, forumUnreadCount, nextSince }) {
@@ -19,9 +20,16 @@ export function registerNoticeTools(server, accountAccess) {
             maxPages: maxPagesInput,
         },
     }, async ({ account, since, maxPages }) => reply(await accountAccess.withVerifiedAccount(account, async (options, uid) => {
-        const poll = await createNoticeClient(options).pollUnreadNotices({ since, maxPages, coverage: 'account' });
+        const notices = createNoticeClient({ ...options, transport: {
+                async request(url, request) {
+                    const response = await options.transport.request(url, request);
+                    return forumRedirectStatuses.has(response.status) ? { ...response, redirect: 'opaque' } : response;
+                },
+            } });
+        const poll = await notices.pollUnreadNotices({ since, maxPages, coverage: 'account' });
         const rows = poll.rows.map(({ id, dateline, type, authorId, body, postDestinations }) => ({ id, dateline, type, authorId, body, postDestinations }));
-        return { status: poll.window === 'unknown' ? 'scan_unavailable' : 'ok', account, uid, rows, ...scope(poll) };
+        return { status: poll.window === 'unknown' ? 'scan_unavailable' : 'ok', account, uid, rows, ...scope(poll),
+            ...(poll.diagnostics && { diagnostics: poll.diagnostics }) };
     })));
     server.registerTool('mark_unread_notices_read', {
         description: 'After explicit user confirmation, mark all unread notices for the selected account, including older notices outside a previous scan window.',

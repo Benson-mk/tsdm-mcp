@@ -3,6 +3,7 @@ import { CookieJar } from 'tough-cookie';
 import { createAccountClient } from 'tsdm-sdk';
 import { createForumRateLimit } from './forum-rate-limit.mjs';
 import { closePrivateSignIn, importForumCookies, openPrivateSignIn } from './private-sign-in.mjs';
+export const forumRedirectStatuses = new Set([301, 302, 303, 307, 308]);
 function createSession(origin, memberId, rateLimit, cookies = new CookieJar()) {
     const continuity = randomUUID();
     const owner = Object.freeze({ memberId, continuity });

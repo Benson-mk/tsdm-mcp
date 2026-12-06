@@ -6,6 +6,8 @@ import { closePrivateSignIn, importForumCookies, openPrivateSignIn, type SignInH
 
 import type { AccountConfiguration, AccountCredentials } from './config.mjs';
 
+export const forumRedirectStatuses: ReadonlySet<number> = new Set([301, 302, 303, 307, 308]);
+
 type Cooldown = ReturnType<typeof createForumRateLimit>;
 type SessionRequest = (AccountRequest | ReplyRequest) & { headers?: ConstructorParameters<typeof Headers>[0] };
 type SessionResponse = HostResponse & { location?: string; headers: Record<string, string>; bytes: Uint8Array };

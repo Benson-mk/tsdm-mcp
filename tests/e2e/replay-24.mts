@@ -112,7 +112,8 @@ try {
   const nextA = (before: string, ...ids: string[]) => page('A', 'session-1', { before }, ...ids);
   const deliberate = { account: 'A', confirm: true };
   fixture.limitNextContinuation();
-  const partial = result('A', initialNotices.A.slice(0, 2), 3, 1000, 'partial', 'unproven', 'rate-limited');
+  const partial = { ...result('A', initialNotices.A.slice(0, 2), 3, 1000, 'partial', 'unproven', 'rate-limited'),
+    diagnostics: { retryAfter: { kind: 'delay', seconds: 1 } } };
   const partialReceipt = await runCase('rate-limited-continuation-preserves-rows-and-bound', scanInput, [
     activeA, startA(1000, '703', '702'), request('notify', 'A', 'session-1', { before: '1100_702', outcome: 'rate-limited' }),
   ], initial, initial, toolResult(partial), () => call(scan, scanInput, partial), 'page two returns HTTP 429');
