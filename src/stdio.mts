@@ -17,6 +17,7 @@ import { registerSellerAttachmentTools } from './seller-attachment-tools.mjs';
 import { registerReplyTools } from './reply-tools.mjs';
 import { registerNoticeTools } from './notice-tools.mjs';
 import { registerPacketTools } from './packet-tools.mjs';
+import { registerMemberActivityTools } from './member-activity-tools.mjs';
 import { registerMessageTools } from './message-tools.mjs';
 import { registerProfileTools } from './profile-tools.mjs';
 import { registerPurchaseTools } from './purchase-tools.mjs';
@@ -30,6 +31,7 @@ try {
   registerAccountTools(server, accountAccess);
   registerDiscoveryTools(server, accountAccess);
   registerDiscoveryViewTools(server, accountAccess);
+  registerMemberActivityTools(server, accountAccess);
   registerContactTools(server, accountAccess);
   registerFriendshipTools(server, accountAccess, { origin, effectDir: process.env.TSDM_EFFECT_DIR });
   registerFavoriteTools(server, accountAccess);

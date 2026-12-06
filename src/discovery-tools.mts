@@ -1,8 +1,9 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { createForumClient, type Board, type BoardReadResult, type ContentNode, type ForumClient,
-  type PostClientOptions, type SearchPage, type SearchResult, type Thread, type ThreadReadResult } from 'tsdm-sdk';
+  type PostClientOptions, type SearchPage, type SearchQuery, type SearchResult, type Thread, type ThreadReadResult } from 'tsdm-sdk';
 import { z } from 'zod';
+import { createPositionProof, positionProofInput } from './position-proof.mjs';
 import type { AccountBlock, VerifiedAccountAccess } from './send-evidence.mjs';
 
 export type VerifiedForumOptions = Parameters<Parameters<VerifiedAccountAccess['withVerifiedAccount']>[1]>[0];
@@ -23,6 +24,26 @@ const positionInput = z.object({
     links: z.array(z.object({ label: z.string(), url: urlInput })),
   }),
 });
+const searchQueryInput = z.strictObject({
+  keyword: z.string().trim().min(1).optional(),
+  authorName: z.string().trim().min(1).optional(),
+  authorId: z.string().regex(numericId).optional(),
+  boardIds: z.array(z.string().regex(numericId)).optional(),
+  sinceSeconds: z.number().int().nonnegative().optional(),
+  fullText: z.boolean().optional(),
+  orderBy: z.enum(['lastpost', 'dateline', 'replies', 'views']).optional(),
+  ascending: z.boolean().optional(),
+});
+const filteredPositionFields = z.strictObject({
+  kind: z.literal('filtered_search'),
+  account: positionInput.shape.account,
+  uid: positionInput.shape.uid,
+  query: searchQueryInput,
+  fullText: z.boolean().nullable(),
+  results: positionInput.omit({ account: true, uid: true }),
+});
+const filteredPositionInput = filteredPositionFields.extend({ proof: positionProofInput });
+const invalidSearchPosition = { kind: 'invalid_search_position' } as const;
 const readOnly = { readOnlyHint: true, openWorldHint: true };
 const redirectStatuses = new Set([301, 302, 303, 307, 308]);
 const searchResultKeys = new Set(['mod', 'searchid', 'orderby', 'ascdesc', 'searchsubmit', 'page', 'tsdmapp', 'nodoc', 'tsdmpreview', 'tsdmv']);
@@ -37,7 +58,8 @@ function followReadRedirect(source: URL, location?: string) {
     const priorId = source.searchParams.get('searchid');
     const resultId = query.get('searchid');
     return next.pathname === '/search.php' && !next.hash && query.get('mod') === 'forum' &&
-      numericId.test(resultId ?? '') && (!priorId || resultId === priorId) && query.get('searchsubmit') === 'yes' &&
+      numericId.test(resultId ?? '') && (!priorId || sameSearchScope(next.href, source.href, source.origin, priorId)) &&
+      query.get('searchsubmit') === 'yes' &&
       [...query.keys()].every((key) => searchResultKeys.has(key)) ? next : null;
   }
 
@@ -96,6 +118,28 @@ function threadView({ id, title, pages, target, posts }: Thread, origin: string)
   })) };
 }
 
+function searchScope(address: string, origin: string, searchId: string) {
+  const url = URL.parse(address, origin);
+  if (!url || url.origin !== origin || url.username || url.password || url.hash || url.pathname !== '/search.php') return null;
+  const query = url.searchParams;
+  if (query.get('mod') !== 'forum' || query.get('searchid') !== searchId || query.get('searchsubmit') !== 'yes' ||
+      [...query.keys()].some((key) => !searchResultKeys.has(key) || query.getAll(key).length !== 1)) return null;
+  return { order: query.get('orderby') || 'lastpost', direction: query.get('ascdesc') || 'desc' };
+}
+
+function sameSearchScope(address: string, sourceURL: string, origin: string, searchId: string) {
+  const current = searchScope(address, origin, searchId);
+  const original = searchScope(sourceURL, origin, searchId);
+  return current && original && current.order === original.order && current.direction === original.direction;
+}
+
+function matchesSearchQuery(page: SearchPage, query: SearchQuery, origin: string) {
+  const scope = searchScope(page.sourceURL, origin, page.searchId);
+  return scope && (query.orderBy === undefined || query.orderBy === scope.order) &&
+    (query.ascending === undefined || scope.direction === (query.ascending ? 'asc' : 'desc')) &&
+    (query.keyword === undefined || page.keyword === null || query.keyword === page.keyword.trim());
+}
+
 function searchView({ count, rows, searchId, sourceURL, nextURL, pages }: SearchPage, account: string | undefined, uid: string) {
   return {
     count,
@@ -105,8 +149,10 @@ function searchView({ count, rows, searchId, sourceURL, nextURL, pages }: Search
 }
 
 export function registerDiscoveryTools(server: McpServer, accountAccess: VerifiedAccountAccess) {
+  const searchProof = createPositionProof();
   async function read(account: string | undefined,
-    invoke: (client: ForumClient, uid: string, origin: string) => DiscoveryResult | Promise<DiscoveryResult>): Promise<CallToolResult> {
+    invoke: (client: ForumClient, uid: string, origin: string) => DiscoveryResult | Promise<DiscoveryResult>,
+    filtered?: { query: SearchQuery; fullText?: boolean | null }): Promise<CallToolResult> {
     const result = await accountAccess.withVerifiedAccount(account, async (options, uid, reportWrongAccount): Promise<AccountBlock> => {
       const response = await invoke(forumClient(options), uid, options.origin);
       const viewer = 'account' in response ? response.account : undefined;
@@ -116,7 +162,18 @@ export function registerDiscoveryTools(server: McpServer, accountAccess: Verifie
         if (viewer?.kind !== 'member') return { status: 'identity_unverified', ...base };
         if (response.kind === 'board') return { status: 'ok', ...base, board: boardView(response.board) };
         if (response.kind === 'thread') return { status: 'ok', ...base, thread: threadView(response.thread, options.origin) };
-        return { status: 'ok', ...base, search: searchView(response, account, uid) };
+        const search = searchView(response, account, uid);
+        if (!filtered) return { status: 'ok', ...base, search };
+        const { query, fullText } = filtered;
+        if (!matchesSearchQuery(response, query, options.origin) ||
+            (fullText != null && response.fullText !== null && fullText !== response.fullText)) {
+          return { status: invalidSearchPosition.kind, ...base };
+        }
+        const { searchId, sourceURL, pages, nextURL } = search.position;
+        const fields = filteredPositionFields.parse({ kind: 'filtered_search', account, uid, query,
+          fullText: fullText ?? response.fullText, results: { searchId, sourceURL, pages, nextURL } });
+        return { status: 'ok', ...base, search: { ...search, fullText: response.fullText,
+          position: { ...fields, proof: searchProof.sign(fields) } } };
       }
       return { status: response.kind, ...base };
     });
@@ -136,18 +193,37 @@ export function registerDiscoveryTools(server: McpServer, accountAccess: Verifie
   server.registerTool('search_forum', {
     description: 'Start a new discussion search. Starting can consume forum quota or credits.',
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
-    inputSchema: { account: accountInput, keyword: z.string().trim().min(1) },
-  }, ({ account, keyword }) => read(account, (client) => client.submitSearch({ keyword })));
+    inputSchema: { account: accountInput, ...searchQueryInput.shape },
+  }, ({ account, ...query }) => {
+    const filtered = Object.entries(query).some(([field, value]) => field !== 'keyword' && value !== undefined);
+    return read(account, (client) => client.submitSearch(query), filtered ? { query } : undefined);
+  });
   server.registerTool('continue_forum_search', {
     description: 'Follow the next page or an offered URL in a search position this account received.',
     annotations: readOnly,
-    inputSchema: { account: accountInput, position: positionInput, url: urlInput.optional() },
-  }, ({ account, position, url }) => read(account, (client, uid) => {
-    if (position.account !== account || position.uid !== uid) return { kind: 'invalid_search_position' };
-    const prior: SearchPage = {
-      ...position, kind: 'search', account: { kind: 'member', id: uid, name: '' },
-      keyword: null, fullText: null, count: null, rows: [],
-    };
-    return client.continueSearch(prior, url);
-  }));
+    inputSchema: { account: accountInput, position: z.union([filteredPositionInput, positionInput]), url: urlInput.optional() },
+  }, ({ account, position, url }) => {
+    const results = 'kind' in position ? position.results : position;
+    const filtered = 'kind' in position ? position : undefined;
+    return read(account, async (client, uid, origin) => {
+      if (position.account !== account || position.uid !== uid) return invalidSearchPosition;
+      if (filtered) {
+        const { proof, ...fields } = filtered;
+        if (!searchProof.matches(fields, proof)) return invalidSearchPosition;
+      }
+      const destination = url ?? results.nextURL;
+      if (!destination || !results.pages.links.some((link) => link.url === destination) ||
+          !sameSearchScope(destination, results.sourceURL, origin, results.searchId)) return invalidSearchPosition;
+      const prior: SearchPage = {
+        ...results, kind: 'search', account: { kind: 'member', id: uid, name: '' },
+        keyword: filtered?.query.keyword ?? null, fullText: filtered?.fullText ?? null, count: null, rows: [],
+      };
+      const page = await client.continueSearch(prior, destination);
+      if (page.kind !== 'search') return page;
+      const expectedPage = new URL(destination, origin).searchParams.get('page') || '1';
+      if (!sameSearchScope(page.sourceURL, results.sourceURL, origin, results.searchId) ||
+          (filtered && page.pages.current !== expectedPage)) return invalidSearchPosition;
+      return page;
+    }, filtered);
+  });
 }

@@ -14,12 +14,14 @@ TSDM MCP 让支持 MCP 的客户端或 AI 助手使用你授权的账号访问�
 | --- | --- |
 | `read_forum_board` | 浏览版块及其主题列表，或打开指定分页。 |
 | `read_forum_thread` | 阅读主题页面，或根据帖子链接定位到指定楼层。 |
-| `search_forum` | 按关键词发起搜索。新搜索可能消耗论坛搜索配额或积分。 |
+| `search_forum` | 按关键词或作者发起搜索，可添加筛选条件。新搜索可能消耗论坛搜索配额或积分。 |
 | `continue_forum_search` | 使用同一账号继续查看已有搜索结果。 |
+| `read_forum_member_activity` | 查看指定会员的可见主题与回复，或当前账号自己的草稿。 |
+| `continue_forum_member_activity` | 使用返回的分页位置继续查看会员动态。 |
 | `read_forum_discovery` | 查看论坛首页、导读、标签、排行榜、统计及趋势。 |
 | `continue_forum_guide` | 使用返回的分页位置和同一账号继续查看导读。 |
 
-详见[发现工具接口及安装包验证](docs/ticket-55-replay.md)。
+详见[发现工具接口](docs/ticket-55-replay.md)及[会员动态与筛选搜索接口](docs/ticket-56-replay.md)。
 
 ### 收藏
 

@@ -14,12 +14,14 @@ For account actions, select an approved account alias such as `A`. Use these too
 | --- | --- |
 | `read_forum_board` | Browse a board’s topics or open a specific page of its listings. |
 | `read_forum_thread` | Read a thread page or open an exact post permalink. |
-| `search_forum` | Start a keyword search. A new search may consume forum search quota or credits. |
+| `search_forum` | Start a discussion search with a keyword or author and optional filters. A new search may consume forum quota or credits. |
 | `continue_forum_search` | Continue through existing results with the same account. |
+| `read_forum_member_activity` | List a member’s visible topics and replies, or the selected account’s own drafts. |
+| `continue_forum_member_activity` | Continue a member activity listing using its returned position. |
 | `read_forum_discovery` | Explore the homepage, guides, tags, rankings, statistics and trends. |
 | `continue_forum_guide` | Open the next page of a guide using its returned position and the same account. |
 
-See the [discovery tool contract and installed replay](docs/ticket-55-replay.md).
+See the [discovery tool contract](docs/ticket-55-replay.md) and the [member activity and filtered search contract](docs/ticket-56-replay.md).
 
 ### Favorites
 
