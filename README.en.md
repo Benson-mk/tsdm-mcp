@@ -73,6 +73,8 @@ Review and publish both debate positions, authorize a vote for a side or eligibl
 | `open_private_conversation` | Open the conversation with a specific member. The forum may mark its messages as read. |
 | `send_private_message` | Send a message to a specific member after confirming the recipient and text. |
 
+`scan_unread_notices` defaults to regular polling. Select `quiet-required` or `quiet-with-fallback` to opt in and inspect the returned `route`. Marking notices read requires separate confirmation. See the [quiet polling contract and replay](docs/ticket-54-replay.md).
+
 ### Check-ins and red packets
 
 | Tool | What it does |

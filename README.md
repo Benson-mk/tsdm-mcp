@@ -73,6 +73,8 @@ TSDM MCP 让支持 MCP 的客户端或 AI 助手使用你授权的账号访问�
 | `open_private_conversation` | 打开与指定会员的会话。论坛可能将其中的私信标为已读。 |
 | `send_private_message` | 确认收件人和内容后，向指定会员发送私信。 |
 
+`scan_unread_notices` 默认使用普通轮询。可选 `quiet-required` 或 `quiet-with-fallback`，结果会返回实际使用的路由。标记已读仍须单独确认。参见[静默轮询契约与回放](docs/ticket-54-replay.md)。
+
 ### 签到与红包
 
 | 工具 | 用途 |

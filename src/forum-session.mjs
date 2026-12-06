@@ -56,6 +56,13 @@ function createSession(origin, memberId, rateLimit, cookies = new CookieJar()) {
             };
         },
     };
+    async function noticeSessionProof() {
+        const inScope = await cookies.getCookies(new URL('/plugin.php', origin).href);
+        // Pin session credentials while allowing ordinary presence cookies to refresh.
+        const authentication = inScope.filter(({ key, httpOnly }) => httpOnly || /(?:^|_)(?:auth|session|sid|saltkey)$/i.test(key));
+        const values = authentication.map(({ key, value, domain, path }) => JSON.stringify([key, value, domain, path])).sort();
+        return createHash('sha256').update(JSON.stringify(values)).digest('hex');
+    }
     async function cookieFingerprint() {
         const stored = await cookies.serialize();
         const records = (stored?.cookies ?? []).map(({ key, value, domain, path }) => JSON.stringify([key, value, domain, path])).sort();
@@ -63,6 +70,7 @@ function createSession(origin, memberId, rateLimit, cookies = new CookieJar()) {
     }
     return {
         cookieFingerprint,
+        noticeSessionProof,
         account: createAccountClient({ origin, session: () => continuity, transport }),
         options: { origin, session: () => owner, transport },
     };
@@ -244,6 +252,11 @@ export function createAccountAccess({ origin, accounts, signInDir, readDefaultPu
             return Array.from(accounts, ([account, { uid }]) => ({ account, uid }));
         },
         readDefaultPurchaseCap,
+        readNoticeSessionProof(account, options) {
+            const session = account === undefined ? undefined : stateByAccount.get(account)?.session;
+            if (session?.options === options)
+                return session.noticeSessionProof();
+        },
         recoverSignIn(account, method) {
             return runForApproved(account, (state) => method === 'browser' ? verifyBrowser(state) : verifyOrdinary(state, true));
         },

@@ -51,7 +51,7 @@ const notice = ({ id, dateline, text }: FixtureNotice) => ({ id, dateline, type:
 const result = (account: 'A' | 'B', rows: FixtureNotice[], forumUnreadCount: number, nextSince: number,
   window: NoticeScope['window'] = 'complete', accountCoverage: NoticeScope['accountCoverage'] = 'exhausted',
   stop: NoticeScope['stop'] = 'exhausted') => ({
-  status: 'ok', account, uid: report.fixture.reset.accounts[account], rows: rows.map(notice), window, accountCoverage, stop, forumUnreadCount, nextSince,
+  status: 'ok', account, uid: report.fixture.reset.accounts[account], rows: rows.map(notice), window, accountCoverage, stop, forumUnreadCount, nextSince, route: 'regular',
 });
 const markResult = (status: string, forumUnreadCount: number, nextSince: number, window: NoticeScope['window'] = 'complete',
   accountCoverage: NoticeScope['accountCoverage'] = 'exhausted', stop: NoticeScope['stop'] = 'exhausted') => ({
@@ -145,14 +145,14 @@ try {
   const withNewer = { A: [newerNotice.id, ...withArrival.A], B: ['801'] };
   const newer = markResult('newer-unread', 4, 1310);
   await runCase('forum-reports-newer-notices-without-clearing', deliberate, [
-    activeA, startA(0, '704', '703'), nextA('1200_703', '702', '701'), seen('session-1', 'newer-unread'),
+    activeA, startA(0, '704', '703'), nextA('1200_703', '702', '701'), activeA, seen('session-1', 'newer-unread'),
   ], withArrival, withNewer, toolResult(newer, true), () => call(mark, deliberate, newer, true),
   'a new notice arrives between the complete poll and the acknowledgement');
 
   const clearedA = { A: [], B: ['801'] };
   const cleared = markResult('cleared', 5, 1320);
   await runCase('separate-mark-clears-A-including-older-unread', deliberate, [
-    activeA, startA(0, '705', '704'), nextA('1305_704', '703', '702'), nextA('1100_702', '701'), seen('session-1', 'cleared'),
+    activeA, startA(0, '705', '704'), nextA('1305_704', '703', '702'), nextA('1100_702', '701'), activeA, seen('session-1', 'cleared'),
   ], withNewer, clearedA, toolResult(cleared), () => call(mark, deliberate, cleared));
   const readAllA = { account: 'A' };
   const empty = result('A', [], 0, 1320);
@@ -168,7 +168,7 @@ try {
   fixture.setMarkFault('lost');
   const unknown = markResult('unknown-effect', 1, 1330);
   await runCase('lost-mark-acknowledgement-is-unknown-without-replay', deliberate, [
-    activeA, startA(0, '706'), seen('session-1', 'cleared-response-lost'),
+    activeA, startA(0, '706'), activeA, seen('session-1', 'cleared-response-lost'),
   ], { A: ['706'], B: ['801'] }, clearedA, toolResult(unknown, true), () => call(mark, deliberate, unknown, true),
   'forum applies the mark then drops its response');
   const current = result('A', [], 0, 1330);
