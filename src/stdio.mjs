@@ -2,6 +2,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { registerAttachmentDeliveryTools } from './attachment-delivery-tools.mjs';
+import { registerActivityTools } from './activity-tools.mjs';
 import { registerAccountTools } from './account-tools.mjs';
 import { registerAuthoringTools } from './authoring-tools.mjs';
 import { registerBountyTools } from './bounty-tools.mjs';
@@ -42,6 +43,7 @@ try {
     registerReplyTools(server, accountAccess);
     registerNoticeTools(server, accountAccess);
     registerAuthoringTools(server, accountAccess);
+    registerActivityTools(server, accountAccess, { origin, effectDir: process.env.TSDM_EFFECT_DIR });
     registerPollTools(server, accountAccess, { origin, effectDir: process.env.TSDM_EFFECT_DIR });
     const withCreditEffect = createCreditEffectCoordinator({ origin, effectDir: process.env.TSDM_EFFECT_DIR });
     registerBountyTools(server, accountAccess, withCreditEffect);
