@@ -17,6 +17,7 @@ const markerSchema = z.discriminatedUnion('kind', [
     z.object({ kind: z.literal('seller-attachment'), threadId: targetId, attachmentId: targetId }),
     z.object({ kind: z.literal('bounty-publish'), boardId: targetId }),
     z.object({ kind: z.literal('bounty-award'), boardId: targetId, threadId: targetId, postId: targetId }),
+    z.object({ kind: z.literal('red-packet-publish'), boardId: targetId }),
 ]);
 export function privateDirectory(path) {
     if (!isAbsolute(path))
@@ -27,24 +28,36 @@ export function privateDirectory(path) {
         throw new Error('The effect directory must be private and owned by the launching user.');
     }
 }
-function bountyKey(marker) {
-    return marker.kind === 'bounty-publish' ? `publish:${marker.boardId}` : `award:${marker.threadId}`;
+function revisionTarget(marker) {
+    if (marker.kind === 'bounty-publish')
+        return { table: 'bounty_revisions', key: `publish:${marker.boardId}` };
+    if (marker.kind === 'bounty-award')
+        return { table: 'bounty_revisions', key: `award:${marker.threadId}` };
+    if (marker.kind === 'red-packet-publish')
+        return { table: 'packet_publish_revisions', key: marker.boardId };
 }
-function openBountyRevisions(db) {
-    db.exec('CREATE TABLE IF NOT EXISTS bounty_revisions (target TEXT PRIMARY KEY, generation INTEGER NOT NULL)');
+function openRevisions(db, table) {
+    db.exec(`CREATE TABLE IF NOT EXISTS ${table} (target TEXT PRIMARY KEY, generation INTEGER NOT NULL)`);
+}
+function readRevision(db, marker) {
+    const { table, key } = revisionTarget(marker);
+    openRevisions(db, table);
+    const current = db.prepare(`SELECT CAST(generation AS TEXT) AS generation FROM ${table} WHERE target = ?`).get(key);
+    return typeof current?.generation === 'string' ? current.generation : '0';
 }
 function recordAttempt(db, marker) {
     const insert = () => db.prepare('INSERT INTO pending VALUES (1, ?)').run(JSON.stringify(marker));
-    if (marker.kind !== 'bounty-publish' && marker.kind !== 'bounty-award') {
+    const revision = revisionTarget(marker);
+    if (!revision) {
         insert();
         return;
     }
-    const key = bountyKey(marker);
-    openBountyRevisions(db);
+    const { key, table } = revision;
+    openRevisions(db, table);
     db.exec('BEGIN IMMEDIATE');
     try {
         insert();
-        db.prepare(`INSERT INTO bounty_revisions VALUES (?, 1)
+        db.prepare(`INSERT INTO ${table} VALUES (?, 1)
       ON CONFLICT(target) DO UPDATE SET generation = generation + 1`).run(key);
         db.exec('COMMIT');
     }
@@ -143,12 +156,8 @@ export function createCreditEffectCoordinator({ origin, effectDir }) {
                                 return options.transport.request(url, request);
                             } };
                     },
-                    bountyRevision(marker) {
-                        openBountyRevisions(slot);
-                        const current = slot.prepare('SELECT CAST(generation AS TEXT) AS generation FROM bounty_revisions WHERE target = ?')
-                            .get(bountyKey(marker));
-                        return typeof current?.generation === 'string' ? current.generation : '0';
-                    },
+                    bountyRevision: (marker) => readRevision(slot, marker),
+                    packetPublishRevision: (marker) => readRevision(slot, marker),
                     get dispatched() { return dispatched; },
                     settle() {
                         if (dispatched)

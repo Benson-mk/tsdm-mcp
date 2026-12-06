@@ -21,6 +21,7 @@ import { createReadHandoffs } from './read-handoff.mjs';
 import { registerReplyTools } from './reply-tools.mjs';
 import { registerNoticeTools } from './notice-tools.mjs';
 import { registerOnlineMemberTools } from './online-member-tools.mjs';
+import { registerPacketPublicationTools } from './packet-publication-tools.mjs';
 import { registerPacketTools } from './packet-tools.mjs';
 import { registerMemberActivityTools } from './member-activity-tools.mjs';
 import { registerMessageTools } from './message-tools.mjs';
@@ -53,6 +54,7 @@ try {
     registerBountyTools(server, accountAccess, withCreditEffect);
     registerCheckInTools(server, accountAccess, withCreditEffect);
     registerPacketTools(server, accountAccess, withCreditEffect);
+    registerPacketPublicationTools(server, accountAccess, withCreditEffect);
     registerMessageTools(server, accountAccess);
     registerPurchaseTools(server, accountAccess, withCreditEffect);
     registerSellerAttachmentTools(server, accountAccess, withCreditEffect);

@@ -23,6 +23,7 @@
     "docs/ticket-56-replay.md",
     "docs/ticket-58-replay.md",
     "docs/ticket-60-replay.md",
+    "docs/ticket-61-replay.md",
     "docs/ticket-57-replay.md",
     "docs/releases.md",
     "docs/releases/notes/template.md",
@@ -31,6 +32,7 @@
   ],
   "bundleDependencies": [
     "@modelcontextprotocol/sdk",
+    "parse5",
     "tough-cookie",
     "tsdm-sdk",
     "zod"
@@ -46,6 +48,7 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",
+    "parse5": "8.0.1",
     "tough-cookie": "6.1.0",
     "tsdm-sdk": "https://github.com/Benson-mk/tsdm-sdk/releases/download/v0.2.0/tsdm-sdk-0.2.0.tgz",
     "zod": "4.6.7"
