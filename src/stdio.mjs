@@ -16,6 +16,7 @@ import { createAccountAccess } from './forum-session.mjs';
 import { registerSellerAttachmentTools } from './seller-attachment-tools.mjs';
 import { registerReplyTools } from './reply-tools.mjs';
 import { registerNoticeTools } from './notice-tools.mjs';
+import { registerOnlineMemberTools } from './online-member-tools.mjs';
 import { registerPacketTools } from './packet-tools.mjs';
 import { registerMemberActivityTools } from './member-activity-tools.mjs';
 import { registerMessageTools } from './message-tools.mjs';
@@ -35,6 +36,7 @@ try {
     registerFriendshipTools(server, accountAccess, { origin, effectDir: process.env.TSDM_EFFECT_DIR });
     registerFavoriteTools(server, accountAccess);
     registerProfileTools(server, accountAccess);
+    registerOnlineMemberTools(server, accountAccess);
     registerReplyTools(server, accountAccess);
     registerNoticeTools(server, accountAccess);
     registerAuthoringTools(server, accountAccess);
