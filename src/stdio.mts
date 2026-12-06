@@ -7,6 +7,7 @@ import { registerAuthoringTools } from './authoring-tools.mjs';
 import { registerCheckInTools } from './check-in-tools.mjs';
 import { loadConfiguration } from './config.mjs';
 import { createCreditEffectCoordinator } from './credit-effects.mjs';
+import { registerDiscoveryViewTools } from './discovery-view-tools.mjs';
 import { registerDiscoveryTools } from './discovery-tools.mjs';
 import { registerFavoriteTools } from './favorites-tools.mjs';
 import { createAccountAccess } from './forum-session.mjs';
@@ -25,6 +26,7 @@ try {
   const accountAccess = createAccountAccess({ origin, accounts, signInDir, readDefaultPurchaseCap });
   registerAccountTools(server, accountAccess);
   registerDiscoveryTools(server, accountAccess);
+  registerDiscoveryViewTools(server, accountAccess);
   registerFavoriteTools(server, accountAccess);
   registerReplyTools(server, accountAccess);
   registerNoticeTools(server, accountAccess);
