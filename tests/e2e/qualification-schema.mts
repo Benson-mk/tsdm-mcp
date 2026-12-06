@@ -15,7 +15,7 @@ export const replayStructure = z.union([
   z.object({ cases: z.undefined().optional(), scenarios: z.array(scenarioSchema).min(1) }),
 ]);
 export const packageSchema = z.object({ name: z.string(), version: z.string(), bin: z.record(z.string(), z.string()).optional() });
-export const lockSchema = z.object({ packages: z.object({ 'node_modules/tsdm-sdk': z.object({ integrity: z.string() }) }) });
+export const lockSchema = z.object({ packages: z.object({ 'node_modules/tsdm-sdk': z.object({ resolved: z.string(), integrity: z.string() }) }) });
 export const sdkSchema = z.object({ version: z.string() });
 
 export type ReplayCase = z.infer<typeof caseSchema>;

@@ -2,7 +2,7 @@ import { spawn, execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { basename, join, relative, resolve } from 'node:path';
+import { basename, join, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { failedEvidence, privacySafe, writeReplayEvidence } from './replay-evidence.mts';
 import type { ReplayCase, ReplayStructure, Observation } from './qualification-schema.mts';
@@ -21,8 +21,10 @@ type JourneyResult = { ticket: number; journey: string; fixture: FixtureIdentity
 type QualificationFailure = 'dirty_checkout' | 'dependency_install_failed' | 'checkout_generated_check_failed' |
   'archive_install_or_identity_failed' | 'installed_sdk_identity_mismatch' | 'archive_changed_during_replay' |
   'candidate_changed_during_replay' | 'qualification_runner_failed';
+type SdkIdentity = { version: string; resolved: string; integrity: string; bundleSha256: string;
+  packageSha256: string; releaseArchiveSha256?: string };
 type Qualification = { schema: 1; verdict: 'unqualified' | 'qualified'; candidate: Revision | null;
-  sdk: { version: string; integrity: string; bundleSha256: string } | null; failures: QualificationFailure[]; journeys: JourneyResult[] };
+  sdk: SdkIdentity | null; failures: QualificationFailure[]; journeys: JourneyResult[] };
 
 // Runtime import is deferred until the qualifier installs dependencies in a clean checkout.
 type Schemas = typeof import('./qualification-schema.mts');
@@ -33,10 +35,13 @@ const [archiveArg, ...extraArgs] = process.argv.slice(2);
 if (extraArgs.length) throw new Error('Usage: npm run qualify:v1 -- [archive.tgz]');
 
 const pinned = {
-  version: '0.1.2',
-  integrity: 'sha512-NAxcFjhOwo83q1jWG06BUrlw0noAjqDmiCfWztxZki/VVYRxesWQkeg3b492bBXdteUpOXT298AjDIXSRStAbg==',
-  bundleSha256: 'fc570ead091a87681b85be766a2ba483500d8d163c4978af547a580a7d428754',
+  version: '0.2.0',
+  resolved: 'https://github.com/Benson-mk/tsdm-sdk/releases/download/v0.2.0/tsdm-sdk-0.2.0.tgz',
+  integrity: 'sha512-sNbxKTcEWjVh7xf1vopwptiA/LZpitG47dvIV9LlxK1BOr0TokQegSXISY+k9BSgYAib63sGxMTvQX6KtjMW+Q==',
+  bundleSha256: 'e992569c0cfeb02c4934f5814a7b4a06f08ebd6388666358b3be2ac8bee93faf',
+  packageSha256: '9ff22f2cfd19dc6c73efa41f40a527011fee5202f30ccf732a1f44f8b06e653c',
 };
+const sdkReleaseArchiveSha256 = '24683c7da024c70d102386a10bb577ffa43e5d3f4a4bd7fd9e82e5fdd406c679';
 const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
   !/^(?:TSDM_|GIT_|NODE_OPTIONS$|NODE_EXTRA_CA_CERTS$)/.test(key)));
 const git = (...args: string[]) => execFileSync('git', args, { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
@@ -102,12 +107,15 @@ async function installCandidate(archive: string, directory: string, candidate: R
   return join(root, 'node_modules', 'tsdm-sdk');
 }
 
+async function files(directory: string) {
+  return (await readdir(directory, { recursive: true, withFileTypes: true }))
+    .filter((entry) => !entry.isDirectory())
+    .map((entry) => relative(directory, join(entry.parentPath, entry.name)).split(sep).join('/')).sort();
+}
+
 // Bind the installed server bytes to the clean checkout after checking its generated runtime files.
 async function verifyArchiveServer(packageRoot: string) {
   const installed = join(packageRoot, 'src');
-  const files = async (directory: string) => (await readdir(directory, { recursive: true, withFileTypes: true }))
-    .filter((entry) => !entry.isDirectory())
-    .map((entry) => relative(directory, join(entry.parentPath, entry.name))).sort();
   const entries = (await files('src')).filter((name) => name.endsWith('.mjs'));
   if (!isDeepStrictEqual(entries, await files(installed))) {
     throw new Error('Installed server source inventory mismatch');
@@ -471,10 +479,15 @@ try {
       catch { report.failures.push('archive_install_or_identity_failed'); }
     }
     if (!report.failures.includes('archive_install_or_identity_failed')) {
+      const sdkLock = lock.packages['node_modules/tsdm-sdk'];
+      // Hash the sorted [relative path, SHA-256] pairs derived from the published release archive.
+      const sdkFiles = await Promise.all((await files(sdkRoot)).map(async (name) => [name, await sha(join(sdkRoot, name))]));
       report.sdk = { version: schemas.sdkSchema.parse(await json(join(sdkRoot, 'package.json'))).version,
-        integrity: lock.packages['node_modules/tsdm-sdk'].integrity, bundleSha256: await sha(join(sdkRoot, 'index.js')) };
+        resolved: sdkLock.resolved, integrity: sdkLock.integrity, bundleSha256: await sha(join(sdkRoot, 'index.js')),
+        packageSha256: createHash('sha256').update(JSON.stringify(sdkFiles)).digest('hex') };
       if (!isDeepStrictEqual(report.sdk, pinned)) report.failures.push('installed_sdk_identity_mismatch');
       else {
+        report.sdk.releaseArchiveSha256 = sdkReleaseArchiveSha256;
         const inputHashes = new Map(await Promise.all([...inputFiles].map(async (name) => [name, await sha(`tests/e2e/${name}`)] as const)));
         for (const [index, replay] of replays.entries()) {
           const journey = report.journeys[index];
