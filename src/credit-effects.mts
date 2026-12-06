@@ -23,11 +23,14 @@ const markerSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('bounty-publish'), boardId: targetId }),
   z.object({ kind: z.literal('bounty-award'), boardId: targetId, threadId: targetId, postId: targetId }),
   z.object({ kind: z.literal('red-packet-publish'), boardId: targetId }),
+  z.object({ kind: z.literal('post-rating'), boardId: targetId, threadId: targetId, postId: targetId, memberId: targetId,
+    matchingRows: z.array(z.object({ creditId: targetId, score: z.int(), before: z.int().nonnegative() })).optional() }),
 ]);
 
 export type CreditEffectMarker = z.infer<typeof markerSchema>;
 export type BountyEffectMarker = Extract<CreditEffectMarker, { kind: 'bounty-publish' | 'bounty-award' }>;
 export type PacketPublishMarker = Extract<CreditEffectMarker, { kind: 'red-packet-publish' }>;
+export type RatingEffectMarker = Extract<CreditEffectMarker, { kind: 'post-rating' }>;
 export type CreditAccountAccess = VerifiedAccountAccess & { list(): { account: string; uid: string }[] };
 type VerifiedCreditOptions = Parameters<Parameters<CreditAccountAccess['withVerifiedAccount']>[1]>[0];
 type CreditRequest = Pick<RequestHandlerExtra<ServerRequest, ServerNotification>, 'signal' | '_meta' | 'sendNotification'>;
@@ -36,6 +39,7 @@ export interface CreditEffectGuard {
   transport(marker: CreditEffectMarker): NoticeClientOptions['transport'];
   bountyRevision(marker: BountyEffectMarker): string;
   packetPublishRevision(marker: PacketPublishMarker): string;
+  ratingRevision(marker: RatingEffectMarker): string;
   readonly dispatched: boolean;
   settle(): void;
 }
@@ -53,6 +57,7 @@ function revisionTarget(marker: CreditEffectMarker) {
   if (marker.kind === 'bounty-publish') return { table: 'bounty_revisions', key: `publish:${marker.boardId}` };
   if (marker.kind === 'bounty-award') return { table: 'bounty_revisions', key: `award:${marker.threadId}` };
   if (marker.kind === 'red-packet-publish') return { table: 'packet_publish_revisions', key: marker.boardId };
+  if (marker.kind === 'post-rating') return { table: 'rating_revisions', key: `${marker.threadId}:${marker.postId}` };
 }
 
 type RevisionTable = NonNullable<ReturnType<typeof revisionTarget>>['table'];
@@ -61,7 +66,7 @@ function openRevisions(db: DatabaseSync, table: RevisionTable) {
   db.exec(`CREATE TABLE IF NOT EXISTS ${table} (target TEXT PRIMARY KEY, generation INTEGER NOT NULL)`);
 }
 
-function readRevision(db: DatabaseSync, marker: BountyEffectMarker | PacketPublishMarker) {
+function readRevision(db: DatabaseSync, marker: BountyEffectMarker | PacketPublishMarker | RatingEffectMarker) {
   const { table, key } = revisionTarget(marker)!;
   openRevisions(db, table);
   const current = db.prepare(`SELECT CAST(generation AS TEXT) AS generation FROM ${table} WHERE target = ?`).get(key);
@@ -178,6 +183,7 @@ export function createCreditEffectCoordinator({ origin, effectDir }: { origin?: 
           },
           bountyRevision: (marker) => readRevision(slot, marker),
           packetPublishRevision: (marker) => readRevision(slot, marker),
+          ratingRevision: (marker) => readRevision(slot, marker),
           get dispatched() { return dispatched; },
           settle() {
             if (dispatched) clear();

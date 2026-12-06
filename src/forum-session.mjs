@@ -56,12 +56,16 @@ function createSession(origin, memberId, rateLimit, cookies = new CookieJar()) {
             };
         },
     };
-    async function noticeSessionProof() {
-        const inScope = await cookies.getCookies(new URL('/plugin.php', origin).href);
+    async function credentialProof(paths, allowUnrecognized = false) {
+        const scoped = await Promise.all(paths.map(path => cookies.getCookies(new URL(path, origin).href)));
+        const found = scoped.flat();
+        if (allowUnrecognized && !found.length)
+            return null;
         // Pin session credentials while allowing ordinary presence cookies to refresh.
-        const authentication = inScope.filter(({ key, httpOnly }) => httpOnly || /(?:^|_)(?:auth|session|sid|saltkey)$/i.test(key));
-        const values = authentication.map(({ key, value, domain, path }) => JSON.stringify([key, value, domain, path])).sort();
-        return createHash('sha256').update(JSON.stringify(values)).digest('hex');
+        const authentication = found.filter(({ key, httpOnly }) => httpOnly || /(?:^|_)(?:auth|session|sid|saltkey)$/i.test(key));
+        const selected = allowUnrecognized && !authentication.length ? found : authentication;
+        const values = new Set(selected.map(({ key, value, domain, path }) => JSON.stringify([key, value, domain, path])));
+        return createHash('sha256').update(JSON.stringify([...values].sort())).digest('hex');
     }
     async function cookieFingerprint() {
         const stored = await cookies.serialize();
@@ -70,9 +74,10 @@ function createSession(origin, memberId, rateLimit, cookies = new CookieJar()) {
     }
     return {
         cookieFingerprint,
-        noticeSessionProof,
+        noticeSessionProof: () => credentialProof(['/plugin.php']),
         account: createAccountClient({ origin, session: () => continuity, transport }),
-        options: { origin, session: () => owner, transport },
+        options: { origin, session: () => owner, transport,
+            readEffectCredentialProof: () => credentialProof(['/forum.php', '/misc.php', '/plugin.php'], true) },
     };
 }
 export function createAccountAccess({ origin, accounts, signInDir, readDefaultPurchaseCap }) {

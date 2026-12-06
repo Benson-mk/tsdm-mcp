@@ -13,6 +13,7 @@ import { createCreditEffectCoordinator } from './credit-effects.mjs';
 import { registerDiscoveryViewTools } from './discovery-view-tools.mjs';
 import { registerContactTools } from './contacts-tools.mjs';
 import { registerDiscoveryTools } from './discovery-tools.mjs';
+import { registerForumFeedbackTools } from './forum-feedback-tools.mjs';
 import { registerFriendshipTools } from './friendship-tools.mjs';
 import { registerFavoriteTools } from './favorites-tools.mjs';
 import { createAccountAccess } from './forum-session.mjs';
@@ -53,6 +54,7 @@ try {
     registerPollTools(server, accountAccess, { origin, effectDir: process.env.TSDM_EFFECT_DIR });
     registerDebateTools(server, accountAccess, { origin, effectDir: process.env.TSDM_EFFECT_DIR });
     const withCreditEffect = createCreditEffectCoordinator({ origin, effectDir: process.env.TSDM_EFFECT_DIR });
+    registerForumFeedbackTools(server, accountAccess, { origin, effectDir: process.env.TSDM_EFFECT_DIR }, withCreditEffect);
     registerBountyTools(server, accountAccess, withCreditEffect);
     registerCheckInTools(server, accountAccess, withCreditEffect);
     registerPacketTools(server, accountAccess, withCreditEffect);

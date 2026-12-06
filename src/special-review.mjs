@@ -5,7 +5,7 @@ import { createReviewedAttempts } from './reviewed-attempts.mjs';
 const reviewLifetime = 5 * 60_000;
 const maxReviews = 1024;
 const fingerprint = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
-const successes = new Set(['ok', 'ready', 'created', 'moderation', 'browser-handoff', 'already-voted', 'poll-voted',
+const successes = new Set(['ok', 'ready', 'created', 'accepted', 'rating_observed', 'moderation', 'browser-handoff', 'already-voted', 'poll-voted',
     'activity-applied', 'activity-cancelled', 'debate-position-voted', 'debater-voted', 'bounty-answer-selected']);
 export const specialAuthorization = {
     confirm: z.boolean().optional().describe('Set true after the user deliberately authorizes this exact review.'),
@@ -16,7 +16,7 @@ export function specialResult(data) {
         ...(!successes.has(data.status) && { isError: true }) };
 }
 // Call inside verified-account access. Keep any account or credit lock outside that access.
-export function createSpecialReview() {
+export function createEffectReview(createClient, { isEffect = (_url, request) => request.effect, effectKey } = {}) {
     const reviews = new Map();
     return async function runSpecialReview(options, uid, call, prepare, attempt) {
         const { account, operation, target, input, signal, confirmation } = call;
@@ -25,7 +25,10 @@ export function createSpecialReview() {
         const session = options.session();
         if (signal.aborted || !session)
             return result('not_dispatched');
-        const binding = fingerprint([options.origin, account, uid, session.continuity, operation, target, input, attempt.generation]);
+        const credentials = await attempt.credentialProof?.();
+        if (attempt.credentialProof && !credentials)
+            return result('not_dispatched');
+        const binding = fingerprint([options.origin, account, uid, session.continuity, credentials, operation, target, input, attempt.generation]);
         const review = confirmation === undefined ? undefined : reviews.get(confirmation);
         if (confirmation !== undefined && (!review || review.expires <= Date.now() || review.binding !== binding))
             return result('stale_review');
@@ -34,7 +37,8 @@ export function createSpecialReview() {
         let validated = false;
         let dispatched = false;
         let stop;
-        const client = createSpecialThreadClient({ ...options, transport: {
+        let effect;
+        const client = createClient({ ...options, transport: {
                 async request(url, request) {
                     if (signal.aborted || options.session()?.continuity !== session.continuity) {
                         if (!dispatched)
@@ -46,15 +50,28 @@ export function createSpecialReview() {
                     if (address.searchParams.get('inajax') === '1')
                         headers.set('X-Requested-With', 'XMLHttpRequest');
                     const forwarded = { ...request, headers };
-                    if (request.effect) {
+                    if (isEffect(address, request)) {
                         if (!submitting || dispatched || validated)
                             throw new Error('Unexpected or repeated special-thread effect.');
+                        if (attempt.credentialProof && await attempt.credentialProof() !== credentials) {
+                            stop = 'session-changed';
+                            throw new Error('The reviewed session credentials changed.');
+                        }
+                        if (signal.aborted) {
+                            stop = 'not_dispatched';
+                            throw new Error('The reviewed effect was cancelled.');
+                        }
                         validated = true;
+                        effect = effectKey && fingerprint(effectKey(address, request));
                         if (!confirmation || !review)
                             throw new Error('Review ends before effect dispatch.');
                         if (review.expires <= Date.now() || reviews.get(confirmation) !== review) {
                             stop = 'stale_review';
                             throw new Error('Special-thread review is no longer current.');
+                        }
+                        if (review.effect !== effect) {
+                            stop = 'changed_terms';
+                            throw new Error('The reviewed effect changed.');
                         }
                         try {
                             attempt.dispatch();
@@ -69,7 +86,7 @@ export function createSpecialReview() {
                     }
                     const response = await options.transport.request(url, forwarded);
                     if (!submitting && response.status === 200)
-                        reads.push({ url, body: response.body });
+                        reads.push({ url, body: response.body, response });
                     return response;
                 },
             } });
@@ -108,7 +125,7 @@ export function createSpecialReview() {
                 }
                 const token = randomUUID();
                 const expires = now + reviewLifetime;
-                reviews.set(token, { expires, binding, terms });
+                reviews.set(token, { expires, binding, terms, effect });
                 return result('ready', { terms: plan.terms, ...plan.preview, confirmation: token, expiresAt: new Date(expires).toISOString() });
             }
             return signal.aborted && !dispatched ? result('not_dispatched') : { ...identity, ...submitted };
@@ -119,6 +136,9 @@ export function createSpecialReview() {
             return result(dispatched ? 'unknown' : signal.aborted ? 'not_dispatched' : 'operation_failed');
         }
     };
+}
+export function createSpecialReview() {
+    return createEffectReview(createSpecialThreadClient);
 }
 export function createSpecialWorkflow(access, config) {
     const approvals = createSpecialReview();

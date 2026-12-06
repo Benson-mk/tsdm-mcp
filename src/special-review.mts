@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
-import { createSpecialThreadClient, type SpecialThreadClientOptions, type SpecialThreadWriteResult } from 'tsdm-sdk';
+import { createSpecialThreadClient, type SpecialThreadClientOptions, type SpecialThreadRequest, type SpecialThreadWriteResult } from 'tsdm-sdk';
 import { z } from 'zod';
 import type { CreditAccountAccess } from './credit-effects.mjs';
 import type { VerifiedForumOptions } from './discovery-tools.mjs';
@@ -10,7 +10,7 @@ import type { AccountBlock } from './send-evidence.mjs';
 const reviewLifetime = 5 * 60_000;
 const maxReviews = 1024;
 const fingerprint = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
-const successes = new Set(['ok', 'ready', 'created', 'moderation', 'browser-handoff', 'already-voted', 'poll-voted',
+const successes = new Set(['ok', 'ready', 'created', 'accepted', 'rating_observed', 'moderation', 'browser-handoff', 'already-voted', 'poll-voted',
   'activity-applied', 'activity-cancelled', 'debate-position-voted', 'debater-voted', 'bounty-answer-selected']);
 
 export const specialAuthorization = {
@@ -23,14 +23,19 @@ export function specialResult(data: AccountBlock): CallToolResult {
     ...(!successes.has(data.status) && { isError: true }) };
 }
 
-type SpecialRead = { url: string; body: string };
+export type EffectRead = {
+  url: string;
+  body: string;
+  response: Awaited<ReturnType<SpecialThreadClientOptions['transport']['request']>>;
+};
 type Preparation = {
   status: 'ready'; terms: object; preview?: object; submit(): Promise<AccountBlock>;
 } | { status: 'stop'; result: AccountBlock };
-export type PrepareSpecial = (context: {
-  client: ReturnType<typeof createSpecialThreadClient>;
-  reads: readonly SpecialRead[];
+export type PrepareEffect<Client> = (context: {
+  client: Client;
+  reads: readonly EffectRead[];
 }) => Promise<Preparation>;
+export type PrepareSpecial = PrepareEffect<ReturnType<typeof createSpecialThreadClient>>;
 
 export type SpecialReviewCall = {
   account: string | undefined;
@@ -44,31 +49,40 @@ export type SpecialReviewCall = {
 type Attempt = {
   generation?: string;
   dispatch(): void;
+  credentialProof?(): Promise<string | null>;
   effectTransport?: SpecialThreadClientOptions['transport'];
 };
 
-type Review = { expires: number; binding: string; terms: string };
+type Review = { expires: number; binding: string; terms: string; effect?: string };
+type EffectReviewOptions = {
+  isEffect?(url: URL, request: SpecialThreadRequest): boolean;
+  effectKey?(url: URL, request: SpecialThreadRequest): string;
+};
 
 // Call inside verified-account access. Keep any account or credit lock outside that access.
-export function createSpecialReview() {
+export function createEffectReview<Client>(createClient: (options: SpecialThreadClientOptions) => Client,
+  { isEffect = (_url, request) => request.effect, effectKey }: EffectReviewOptions = {}) {
   const reviews = new Map<string, Review>();
   return async function runSpecialReview(options: VerifiedForumOptions, uid: string, call: SpecialReviewCall,
-    prepare: PrepareSpecial, attempt: Attempt): Promise<AccountBlock> {
+    prepare: PrepareEffect<Client>, attempt: Attempt): Promise<AccountBlock> {
     const { account, operation, target, input, signal, confirmation } = call;
     const identity = { account, uid, ...target };
     const result = (status: string, details?: object) => ({ status, ...identity, ...details });
     const session = options.session();
     if (signal.aborted || !session) return result('not_dispatched');
-    const binding = fingerprint([options.origin, account, uid, session.continuity, operation, target, input, attempt.generation]);
+    const credentials = await attempt.credentialProof?.();
+    if (attempt.credentialProof && !credentials) return result('not_dispatched');
+    const binding = fingerprint([options.origin, account, uid, session.continuity, credentials, operation, target, input, attempt.generation]);
     const review = confirmation === undefined ? undefined : reviews.get(confirmation);
     if (confirmation !== undefined && (!review || review.expires <= Date.now() || review.binding !== binding)) return result('stale_review');
 
-    const reads: SpecialRead[] = [];
+    const reads: EffectRead[] = [];
     let submitting = false;
     let validated = false;
     let dispatched = false;
     let stop: string | undefined;
-    const client = createSpecialThreadClient({ ...options, transport: {
+    let effect: string | undefined;
+    const client = createClient({ ...options, transport: {
       async request(url, request) {
         if (signal.aborted || options.session()?.continuity !== session.continuity) {
           if (!dispatched) stop = signal.aborted ? 'not_dispatched' : 'session-changed';
@@ -78,13 +92,26 @@ export function createSpecialReview() {
         const headers = new Headers();
         if (address.searchParams.get('inajax') === '1') headers.set('X-Requested-With', 'XMLHttpRequest');
         const forwarded = { ...request, headers };
-        if (request.effect) {
+        if (isEffect(address, request)) {
           if (!submitting || dispatched || validated) throw new Error('Unexpected or repeated special-thread effect.');
+          if (attempt.credentialProof && await attempt.credentialProof() !== credentials) {
+            stop = 'session-changed';
+            throw new Error('The reviewed session credentials changed.');
+          }
+          if (signal.aborted) {
+            stop = 'not_dispatched';
+            throw new Error('The reviewed effect was cancelled.');
+          }
           validated = true;
+          effect = effectKey && fingerprint(effectKey(address, request));
           if (!confirmation || !review) throw new Error('Review ends before effect dispatch.');
           if (review.expires <= Date.now() || reviews.get(confirmation) !== review) {
             stop = 'stale_review';
             throw new Error('Special-thread review is no longer current.');
+          }
+          if (review.effect !== effect) {
+            stop = 'changed_terms';
+            throw new Error('The reviewed effect changed.');
           }
           try { attempt.dispatch(); } catch (error) {
             stop = signal.aborted ? 'not_dispatched' : 'coordination_unavailable';
@@ -95,7 +122,7 @@ export function createSpecialReview() {
           return (attempt.effectTransport ?? options.transport).request(url, forwarded);
         }
         const response = await options.transport.request(url, forwarded);
-        if (!submitting && response.status === 200) reads.push({ url, body: response.body });
+        if (!submitting && response.status === 200) reads.push({ url, body: response.body, response });
         return response;
       },
     } });
@@ -128,7 +155,7 @@ export function createSpecialReview() {
         }
         const token = randomUUID();
         const expires = now + reviewLifetime;
-        reviews.set(token, { expires, binding, terms });
+        reviews.set(token, { expires, binding, terms, effect });
         return result('ready', { terms: plan.terms, ...plan.preview, confirmation: token, expiresAt: new Date(expires).toISOString() });
       }
       return signal.aborted && !dispatched ? result('not_dispatched') : { ...identity, ...submitted };
@@ -137,6 +164,10 @@ export function createSpecialReview() {
       return result(dispatched ? 'unknown' : signal.aborted ? 'not_dispatched' : 'operation_failed');
     }
   };
+}
+
+export function createSpecialReview() {
+  return createEffectReview(createSpecialThreadClient);
 }
 
 export function createSpecialWorkflow(access: CreditAccountAccess, config: EffectConfiguration) {

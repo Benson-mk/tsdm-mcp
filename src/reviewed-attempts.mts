@@ -9,7 +9,7 @@ export type ReviewRequest = Parameters<typeof lockAccount>[1];
 export type EffectConfiguration = { origin?: string; effectDir?: string };
 
 export function createReviewedAttempts(access: CreditAccountAccess, { origin, effectDir }: EffectConfiguration,
-  scope: 'friendship' | 'special-thread') {
+  scope: 'friendship' | 'special-thread' | 'forum-feedback') {
   return async function withAttempt(account: string | undefined, targetKey: string, target: Record<string, string>, request: ReviewRequest,
     run: (generation: string, dispatch: () => void) => Promise<AccountBlock>): Promise<AccountBlock> {
     const approved = access.list().find((entry) => entry.account === account);

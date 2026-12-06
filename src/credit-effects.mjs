@@ -18,6 +18,8 @@ const markerSchema = z.discriminatedUnion('kind', [
     z.object({ kind: z.literal('bounty-publish'), boardId: targetId }),
     z.object({ kind: z.literal('bounty-award'), boardId: targetId, threadId: targetId, postId: targetId }),
     z.object({ kind: z.literal('red-packet-publish'), boardId: targetId }),
+    z.object({ kind: z.literal('post-rating'), boardId: targetId, threadId: targetId, postId: targetId, memberId: targetId,
+        matchingRows: z.array(z.object({ creditId: targetId, score: z.int(), before: z.int().nonnegative() })).optional() }),
 ]);
 export function privateDirectory(path) {
     if (!isAbsolute(path))
@@ -35,6 +37,8 @@ function revisionTarget(marker) {
         return { table: 'bounty_revisions', key: `award:${marker.threadId}` };
     if (marker.kind === 'red-packet-publish')
         return { table: 'packet_publish_revisions', key: marker.boardId };
+    if (marker.kind === 'post-rating')
+        return { table: 'rating_revisions', key: `${marker.threadId}:${marker.postId}` };
 }
 function openRevisions(db, table) {
     db.exec(`CREATE TABLE IF NOT EXISTS ${table} (target TEXT PRIMARY KEY, generation INTEGER NOT NULL)`);
@@ -158,6 +162,7 @@ export function createCreditEffectCoordinator({ origin, effectDir }) {
                     },
                     bountyRevision: (marker) => readRevision(slot, marker),
                     packetPublishRevision: (marker) => readRevision(slot, marker),
+                    ratingRevision: (marker) => readRevision(slot, marker),
                     get dispatched() { return dispatched; },
                     settle() {
                         if (dispatched)
