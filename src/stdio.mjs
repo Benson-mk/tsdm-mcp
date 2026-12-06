@@ -6,6 +6,7 @@ import { registerActivityTools } from './activity-tools.mjs';
 import { registerAccountTools } from './account-tools.mjs';
 import { registerAuthoringTools } from './authoring-tools.mjs';
 import { registerBountyTools } from './bounty-tools.mjs';
+import { registerDebateTools } from './debate-tools.mjs';
 import { registerCheckInTools } from './check-in-tools.mjs';
 import { loadConfiguration } from './config.mjs';
 import { createCreditEffectCoordinator } from './credit-effects.mjs';
@@ -45,6 +46,7 @@ try {
     registerAuthoringTools(server, accountAccess);
     registerActivityTools(server, accountAccess, { origin, effectDir: process.env.TSDM_EFFECT_DIR });
     registerPollTools(server, accountAccess, { origin, effectDir: process.env.TSDM_EFFECT_DIR });
+    registerDebateTools(server, accountAccess, { origin, effectDir: process.env.TSDM_EFFECT_DIR });
     const withCreditEffect = createCreditEffectCoordinator({ origin, effectDir: process.env.TSDM_EFFECT_DIR });
     registerBountyTools(server, accountAccess, withCreditEffect);
     registerCheckInTools(server, accountAccess, withCreditEffect);

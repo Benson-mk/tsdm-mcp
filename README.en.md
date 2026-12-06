@@ -61,6 +61,8 @@ See the [bounty tool contract and installed replay](docs/ticket-58-replay.md).
 
 Review and publish polls, vote on exact options, and inspect visible voters. See the [tool contract and installed replay](docs/ticket-57-replay.md).
 
+Review and publish both debate positions, authorize a vote for a side or eligible debater, inspect current vote state, or get the native editor for a side. See the [debate tool contract and installed replay](docs/ticket-60-replay.md).
+
 ### Notices and private messages
 
 | Tool | What it does |
